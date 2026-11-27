@@ -473,18 +473,18 @@ func fullest375() (string, opts375) {
 	return line, opts375{scanOff: true, launcher: true}
 }
 
-func TestUpdateConfirm375_ScannerRowAndLauncherOffer(t *testing.T) {
-	line, o := fullest375()
-	s := planScreen375(t, 80, 26, line, o)
+const foldedLead375 = "to update the launcher as well, Copy command copies the installer command"
+
+// offerRows375 checks the common facts of the fullest form with the
+// launcher offer: the scanner row under the fifth line, and the rows Yes,
+// Copy command, No in that order. It returns the screen's rows.
+func offerRows375(t *testing.T, s string) []string {
+	t.Helper()
 	rows := rowsOf(s)
 	_, n := fifthLine375(t, s, lastBackupRow375(t, s))
 	fifthEnd := lastBackupRow375(t, s) + n
 	if sc := rowIndex375(rows, "virus scanner off by choice"); sc != fifthEnd+1 {
 		t.Errorf("the scanner row is on row %d, want directly under the fifth line (row %d):\n%s", sc, fifthEnd+1, s)
-	}
-	lead := rowIndex375(rows, "to update the launcher as well, copy and run")
-	if lead < 0 || !strings.Contains(s, "curl -fsSL") {
-		t.Fatalf("no launcher offer:\n%s", s)
 	}
 	yes, cp, no := -1, -1, -1
 	for i, r := range rows {
@@ -500,9 +500,49 @@ func TestUpdateConfirm375_ScannerRowAndLauncherOffer(t *testing.T) {
 	if !(yes >= 0 && yes < cp && cp < no) {
 		t.Errorf("rows Yes, Copy command, No are at %d, %d, %d, want that order:\n%s", yes, cp, no, s)
 	}
-	para := rowIndex375(rows, "they were.")
-	if lead-para != 2 {
-		t.Errorf("the offer is %d rows under the paragraph's end at 80x26, want one blank row between:\n%s", lead-para, s)
+	return rows
+}
+
+// At 80x26 the fullest form is too tall for the box: the offer folds.
+func TestUpdateConfirm375_ScannerRowAndLauncherOffer(t *testing.T) {
+	line, o := fullest375()
+	s := planScreen375(t, 80, 26, line, o)
+	rows := offerRows375(t, s)
+	lead := rowIndex375(rows, foldedLead375)
+	if lead < 0 {
+		t.Fatalf("no folded launcher row:\n%s", s)
+	}
+	if got := lead - rowIndex375(rows, "they were."); got != 2 {
+		t.Errorf("the folded row is %d rows under the paragraph's end, want 2:\n%s", got, s)
+	}
+	for _, bad := range []string{"curl", "╭", "╰", "to update the launcher as well, copy and run"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the folded screen still shows %q:\n%s", bad, s)
+		}
+	}
+}
+
+// At 80x30 the box shows whole: four lines that read back as the command.
+func TestUpdateConfirm375_At30RowsTheFullestFormShowsTheWholeBox(t *testing.T) {
+	line, o := fullest375()
+	s := planScreen375(t, 80, 30, line, o)
+	rows := offerRows375(t, s)
+	lead := rowIndex375(rows, "to update the launcher as well, copy and run")
+	if lead < 0 {
+		t.Fatalf("no launcher lead row:\n%s", s)
+	}
+	if got := lead - rowIndex375(rows, "they were."); got != 2 {
+		t.Errorf("the lead is %d rows under the paragraph's end, want 2 (one blank between):\n%s", got, s)
+	}
+	top, bottom := rowIndex375(rows, "╭"), rowIndex375(rows, "╰")
+	if top != lead+1 || bottom-top != 5 {
+		t.Errorf("box spans rows %d..%d after the lead at %d, want a four-line box directly under it:\n%s", top, bottom, lead, s)
+	}
+	if got := narrowReadBack(narrowBoxInside(t, s)); got != launcherCmd349 {
+		t.Errorf("the box reads back as %q, want %q:\n%s", got, launcherCmd349, s)
+	}
+	if bottom+2 >= len(rows) || !blank375(rows[bottom+1]) || !strings.Contains(rows[bottom+2], "Start the update?") {
+		t.Errorf("want a blank row under the box, then the question:\n%s", s)
 	}
 }
 
@@ -518,10 +558,10 @@ func TestUpdateConfirm375_ScannerRowSitsUnderTheBlockWithNoFifthLine(t *testing.
 	_ = rows
 }
 
-func TestUpdateConfirm375_At24RowsTheBlanksYieldAndNoStays(t *testing.T) {
+func TestUpdateConfirm375_At24RowsTheOfferFoldsAndNoStays(t *testing.T) {
 	line, o := fullest375()
 	s := planScreen375(t, 80, 24, line, o)
-	rows := rowsOf(s)
+	rows := offerRows375(t, s)
 	if rowIndex375(rows, "▸ Yes") < 0 {
 		t.Errorf("the caret row Yes is missing at 80x24:\n%s", s)
 	}
@@ -534,13 +574,18 @@ func TestUpdateConfirm375_At24RowsTheBlanksYieldAndNoStays(t *testing.T) {
 	if !hasNo {
 		t.Errorf("the row No is not on screen at 80x24:\n%s", s)
 	}
-	lead := rowIndex375(rows, "to update the launcher as well")
-	para := rowIndex375(rows, "they were.")
-	if lead-para != 1 {
-		t.Errorf("at 80x24 the offer is %d rows under the paragraph's end, want 1 (no blank between):\n%s", lead-para, s)
-	}
 	if _, n := fifthLine375(t, s, lastBackupRow375(t, s)); n != 2 {
 		t.Errorf("the fifth line is %d rows at 80x24, want 2 (it never clips):\n%s", n, s)
+	}
+	lead := rowIndex375(rows, foldedLead375)
+	if lead < 0 || strings.Contains(s, "curl") {
+		t.Fatalf("the offer is not the folded row:\n%s", s)
+	}
+	if got := lead - rowIndex375(rows, "they were."); got != 2 {
+		t.Errorf("the folded row is %d rows under the paragraph's end, want 2 (the blank stays):\n%s", got, s)
+	}
+	if q := rowIndex375(rows, "Start the update?"); q-lead != 2 {
+		t.Errorf("the question is %d rows under the folded row, want 2:\n%s", q-lead, s)
 	}
 }
 
