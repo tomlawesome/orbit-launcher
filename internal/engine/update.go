@@ -57,6 +57,16 @@ type UpdatePlan struct {
 	NeedsKnown, FreeKnown bool
 	RollbackRoom          RollbackRoomState // rollback-room=yes|no|unknown
 	Resume                bool              // resume=yes|no
+
+	// Optional trailing fields (ai/orbit#1573, ai/orbit#1988): absent
+	// from an older engine, reported as absent, never as zero or
+	// empty-known. UpdatePlan holds a slice, so compare plans with
+	// reflect.DeepEqual, not ==.
+	RollbackNeeds      int64 // rollback-needs=<bytes>: free room below which a rollback runs out
+	RollbackNeedsKnown bool
+	MissingConfig      []string // missing-config=<names>: settings the folder lacks; empty list when none
+	MissingConfigKnown bool
+	Backup             string // backup=<path>: on resume=yes, the earlier update's backup
 }
 
 // RollbackRoomState is the plan's rollback-room value; the zero value
@@ -99,6 +109,11 @@ func decodeComponent(key, value string) (string, error) {
 	if value == "" {
 		return "", fmt.Errorf("%s is missing or empty", key)
 	}
+	return pathUnescapeUTF8(key, value)
+}
+
+// pathUnescapeUTF8 is decodeComponent for a value that may be empty.
+func pathUnescapeUTF8(key, value string) (string, error) {
 	decoded, err := url.PathUnescape(value)
 	if err != nil || !utf8.ValidString(decoded) {
 		return "", fmt.Errorf("%s is not valid percent-encoding", key)
@@ -191,6 +206,25 @@ func ParseUpdatePlan(line string) (p UpdatePlan, ok bool, err error) {
 	}
 	if got.Resume, err = yesNo("resume", f["resume"]); err != nil {
 		return fail(err)
+	}
+	if v, present := f["rollback-needs"]; present {
+		if got.RollbackNeeds, err = byteCount("rollback-needs", v); err != nil {
+			return fail(err)
+		}
+		got.RollbackNeedsKnown = true
+	}
+	if v, present := f["missing-config"]; present {
+		names, err := pathUnescapeUTF8("missing-config", v)
+		if err != nil {
+			return fail(err)
+		}
+		got.MissingConfig = strings.Fields(names)
+		got.MissingConfigKnown = true
+	}
+	if v, present := f["backup"]; present {
+		if got.Backup, err = decodeComponent("backup", v); err != nil {
+			return fail(err)
+		}
 	}
 	return got, true, nil
 }
