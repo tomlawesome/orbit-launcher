@@ -50,10 +50,24 @@ var (
 // printed once on stdout. Text values are percent-decoded.
 type UpdatePlan struct {
 	Folder, From, FromDigest, To, ToDigest, BackupDir string
-	Needs, Free                                       int64 // bytes
-	RollbackRoom                                      bool  // rollback-room=yes|no
-	Resume                                            bool  // resume=yes|no
+	Needs, Free                                       int64 // bytes; 0 when not known
+	// NeedsKnown and FreeKnown are false when the engine printed
+	// needs=unknown / free=unknown (before its backup slices land,
+	// ai/orbit#1573): "unknown" is never turned into a number.
+	NeedsKnown, FreeKnown bool
+	RollbackRoom          RollbackRoomState // rollback-room=yes|no|unknown
+	Resume                bool              // resume=yes|no
 }
+
+// RollbackRoomState is the plan's rollback-room value; the zero value
+// is unknown, never a guess of yes or no.
+type RollbackRoomState int
+
+const (
+	RollbackRoomUnknown RollbackRoomState = iota
+	RollbackRoomYes
+	RollbackRoomNo
+)
 
 // UpdateBackup is the `update backup path=…` line.
 type UpdateBackup struct{ Path string }
@@ -63,16 +77,19 @@ type UpdateBackup struct{ Path string }
 type UpdateRollback struct{ Result, Files, Containers, Data, Backup string }
 
 // updateFields reads an "update <kind> key=value ..." line. isLine is
-// false for anything that is not that line, prose included (a bare
-// word after the lead); a line with the lead and no fields is a line
-// with empty fields, so its required keys are reported missing.
-func updateFields(line, kind string) (fields map[string]string, isLine bool) {
+// false only for a line that does not lead with those two words. A line
+// that does but is not all key=value tokens (a bare word, prose) is a
+// malformed line: isLine with a non-nil err, never "some other line".
+func updateFields(line, kind string) (fields map[string]string, isLine bool, err error) {
 	tokens := strings.Fields(line)
 	if len(tokens) < 2 || tokens[0] != "update" || tokens[1] != kind {
-		return nil, false
+		return nil, false, nil
 	}
 	fields, ok := keyValueFields(tokens[2:])
-	return fields, ok
+	if !ok {
+		return nil, true, fmt.Errorf("update %s line: not made of key=value fields", kind)
+	}
+	return fields, true, nil
 }
 
 // decodeComponent decodes a percent-encoded value as JavaScript's
@@ -101,6 +118,16 @@ func byteCount(key, value string) (int64, error) {
 	return n, nil
 }
 
+// knownBytes reads a byte count that may be the word "unknown", which
+// is reported as not known and never as a number.
+func knownBytes(key, value string) (n int64, known bool, err error) {
+	if value == "unknown" {
+		return 0, false, nil
+	}
+	n, err = byteCount(key, value)
+	return n, err == nil, err
+}
+
 // yesNo reads a yes|no value.
 func yesNo(key, value string) (bool, error) {
 	switch value {
@@ -127,9 +154,9 @@ func oneOf(key, value string, allowed ...string) (string, error) {
 // malformed required field; the plan is then the zero value, never a
 // guess. Unknown trailing fields are ignored.
 func ParseUpdatePlan(line string) (p UpdatePlan, ok bool, err error) {
-	f, ok := updateFields(line, "plan")
-	if !ok {
-		return UpdatePlan{}, false, nil
+	f, ok, err := updateFields(line, "plan")
+	if !ok || err != nil {
+		return UpdatePlan{}, ok, err
 	}
 	fail := func(err error) (UpdatePlan, bool, error) {
 		return UpdatePlan{}, true, fmt.Errorf("update plan line: %w", err)
@@ -146,14 +173,21 @@ func ParseUpdatePlan(line string) (p UpdatePlan, ok bool, err error) {
 			return fail(err)
 		}
 	}
-	if got.Needs, err = byteCount("needs", f["needs"]); err != nil {
+	if got.Needs, got.NeedsKnown, err = knownBytes("needs", f["needs"]); err != nil {
 		return fail(err)
 	}
-	if got.Free, err = byteCount("free", f["free"]); err != nil {
+	if got.Free, got.FreeKnown, err = knownBytes("free", f["free"]); err != nil {
 		return fail(err)
 	}
-	if got.RollbackRoom, err = yesNo("rollback-room", f["rollback-room"]); err != nil {
-		return fail(err)
+	switch f["rollback-room"] {
+	case "yes":
+		got.RollbackRoom = RollbackRoomYes
+	case "no":
+		got.RollbackRoom = RollbackRoomNo
+	case "unknown":
+		got.RollbackRoom = RollbackRoomUnknown
+	default:
+		return fail(errors.New("rollback-room must be yes, no or unknown"))
 	}
 	if got.Resume, err = yesNo("resume", f["resume"]); err != nil {
 		return fail(err)
@@ -164,9 +198,9 @@ func ParseUpdatePlan(line string) (p UpdatePlan, ok bool, err error) {
 // ParseUpdateBackup parses `update backup path=…`; path is required and
 // decoded. Same ok/err contract as ParseUpdatePlan.
 func ParseUpdateBackup(line string) (b UpdateBackup, ok bool, err error) {
-	f, ok := updateFields(line, "backup")
-	if !ok {
-		return UpdateBackup{}, false, nil
+	f, ok, err := updateFields(line, "backup")
+	if !ok || err != nil {
+		return UpdateBackup{}, ok, err
 	}
 	path, err := decodeComponent("path", f["path"])
 	if err != nil {
@@ -180,9 +214,9 @@ func ParseUpdateBackup(line string) (b UpdateBackup, ok bool, err error) {
 // previous|stopped, data restored|unchanged|interrupted, backup a
 // decoded path. Same ok/err contract as ParseUpdatePlan.
 func ParseUpdateRollback(line string) (r UpdateRollback, ok bool, err error) {
-	f, ok := updateFields(line, "rollback")
-	if !ok {
-		return UpdateRollback{}, false, nil
+	f, ok, err := updateFields(line, "rollback")
+	if !ok || err != nil {
+		return UpdateRollback{}, ok, err
 	}
 	fail := func(err error) (UpdateRollback, bool, error) {
 		return UpdateRollback{}, true, fmt.Errorf("update rollback line: %w", err)
@@ -227,7 +261,9 @@ func (f *UpdateFailure) Error() string {
 // one is ErrNoUpdatePlan, and with a malformed one that line's own
 // error. Exit 2 is ErrUpdateUsage. Any other non-zero exit is an
 // *UpdateFailure built from the last terminal event, whatever else was
-// printed, or ErrNoTerminalEvent when there is none.
+// printed, or ErrNoTerminalEvent when there is none. Callers pass whole
+// lines only: a line the reader truncated must not be passed, so a cut
+// recovery-command: line is never read as a command.
 func ResolveUpdatePlan(stdoutLines []string, exitCode int) (UpdatePlan, error) {
 	switch exitCode {
 	case 0:
