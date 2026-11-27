@@ -123,12 +123,13 @@ func TestClaimWiring_UpdateSuccessNeverReadsTheClaim(t *testing.T) {
 	writeEnv(t, dir, "APP_URL="+wiringApp+"\n")
 	rec := &claimRecorder{link: wiringLink}
 	m, queue := wiringModel(t, dir, wiringApp, rec)
+	m.flowSeams.prepareEngine = planFirst(m.flowSeams.prepareEngine)
 
-	m = openUpdate(t, m, nil)
-	if s := screen(m); !strings.Contains(s, "Pull the latest Orbit and update this deployment") {
-		t.Fatalf("Update should open on its confirm screen:\n%s", s)
+	m = openUpdate(t, m, queue)
+	if s := screen(m); !strings.Contains(s, "Start the update?") {
+		t.Fatalf("Update should open on its confirmation once the plan is in:\n%s", s)
 	}
-	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit
+	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Yes
 	m = drive(t, m, cmd, queue)
 
 	if m.state != appStateSuccess {

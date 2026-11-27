@@ -37,7 +37,10 @@ func folderMovedRecorder(t *testing.T) (out string) {
 	if err := os.Unsetenv(folderMovedEnv); err != nil {
 		t.Fatal(err)
 	}
-	installScriptAt(t, "printf '%s\\n' \"${"+folderMovedEnv+"-<unset>}\" >> \"$ORBIT_T1576_OUT/var\"\n"+
+	// The plan run Update opens with (#375) records apart and answers
+	// with a plan; var and argv are the apply runs'.
+	installScriptAt(t, "case \" $* \" in *\" --plan \"*) printf '%s\\n' \"${"+folderMovedEnv+"-<unset>}\" >> \"$ORBIT_T1576_OUT/planvar\"; echo '"+testPlanLine+"'; exit 0 ;; esac\n"+
+		"printf '%s\\n' \"${"+folderMovedEnv+"-<unset>}\" >> \"$ORBIT_T1576_OUT/var\"\n"+
 		"printf '%s\\n' \"$*\" >> \"$ORBIT_T1576_OUT/argv\"\n"+
 		"echo 'phase=host component=host state=failed reason=docker-host action=retry elapsed=0s'\n"+
 		"exit 1\n")
@@ -102,7 +105,7 @@ func TestFolderMoved_RunFromThisFolderInUpdateSendsTheVariableInTheEnvironmentOn
 		t.Fatalf("setup: caret on %q, want %q:\n%s", got, goneRunRow, screen(m))
 	}
 	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Run from this folder
-	m = drive(t, m, cmd)
+	m = drive(t, m, cmd, s)
 
 	_ = runUpdateToStopped(t, m, s)
 
@@ -121,11 +124,13 @@ func TestFolderMoved_TheVariableIsKeptForARetry(t *testing.T) {
 	m, _, s := goneAppAt(t, goneFolder)
 	m = openFlow(t, m, "Update")
 	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Run from this folder
-	m = drive(t, m, cmd)
+	m = drive(t, m, cmd, s)
 	m = runUpdateToStopped(t, m, s)
 
 	m = moveCaretTo(t, m, updateAgain)
-	m, cmd = updateAs(t, m, key(tea.KeyEnter))
+	m, cmd = updateAs(t, m, key(tea.KeyEnter)) // a fresh plan run (#375)
+	m = driveUntil(t, m, cmd, untilScreenHas("Start the update?"), &sink{msgs: s.msgs, first: true})
+	m, cmd = updateAs(t, m, key(tea.KeyEnter)) // Yes
 	_ = driveUntil(t, m, cmd, func(tm tea.Model) bool {
 		return len(recordedLines(t, out, "var")) >= 2 && strings.Contains(screen(tm), updateAgain)
 	}, &sink{msgs: s.msgs, first: true})
@@ -142,7 +147,7 @@ func TestFolderMoved_AnUpdateNotReachedThroughTheRowGetsNoVariable(t *testing.T)
 		s := newSink()
 		m := started(t, folderApp(t, dir, 80, 26, deploy.HealthResponding, runningAs(deploy.RunningApp{}, nil)))
 		m.flowSend = s.Send
-		m = openFlow(t, m, "Update")
+		m = openFlow(t, m, "Update", s)
 		m = runUpdateToStopped(t, m, s)
 		if got := recordedLines(t, out, "var"); len(got) != 1 || got[0] != "<unset>" {
 			t.Errorf("the engine saw %s = %q, want one run with it unset", folderMovedEnv, got)
@@ -155,7 +160,7 @@ func TestFolderMoved_AnUpdateNotReachedThroughTheRowGetsNoVariable(t *testing.T)
 		s := newSink()
 		m := started(t, folderApp(t, dir, 80, 26, deploy.HealthResponding, runningAs(deploy.RunningApp{}, nil)))
 		m.flowSend = s.Send
-		m = openFlow(t, m, "Update")
+		m = openFlow(t, m, "Update", s)
 		m = runUpdateToStopped(t, m, s)
 		if got := recordedLines(t, out, "var"); len(got) != 1 || got[0] != "<unset>" {
 			t.Errorf("the engine saw %s = %q, want one run with it unset", folderMovedEnv, got)
@@ -181,7 +186,7 @@ func TestFolderMoved_AnUpdateNotReachedThroughTheRowGetsNoVariable(t *testing.T)
 		if strings.Contains(screen(m), splashGoneRow) {
 			t.Fatalf("setup: the splash still shows the gone folder:\n%s", screen(m))
 		}
-		m = openFlow(t, m, "Update")
+		m = openFlow(t, m, "Update", s)
 		m = runUpdateToStopped(t, m, s)
 		if got := recordedLines(t, out, "var"); len(got) != 1 || got[0] != "<unset>" {
 			t.Errorf("the engine saw %s = %q, want one run with it unset", folderMovedEnv, got)

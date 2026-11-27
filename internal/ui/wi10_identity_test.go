@@ -71,8 +71,8 @@ func wi10RemoveModel(d *deploy.Deployment) RemoveModel {
 }
 
 func TestIdentity_ConfirmScreensNameADeploymentWithoutAURLAsDetected(t *testing.T) {
+	// Update's confirmation names no host since #375: it shows the plan.
 	screens := map[string]string{
-		"update": wi10Compact(wi10Plain(wi10UpdateModel(wi10NoURL()).View().Content)),
 		"remove": wi10Compact(wi10Plain(wi10RemoveModel(wi10NoURL()).View().Content)),
 	}
 	for name, s := range screens {
@@ -90,7 +90,6 @@ func TestIdentity_ConfirmScreensKeepTheHostWhenThereIsOne(t *testing.T) {
 	for url, want := range map[string]string{"https://mail.example.com": "mail.example.com", "orbit.lan": "orbit.lan"} {
 		d := &deploy.Deployment{TargetDir: "/opt/orbit", AppURL: url}
 		for name, s := range map[string]string{
-			"update": wi10Compact(wi10Plain(wi10UpdateModel(d).View().Content)),
 			"remove": wi10Compact(wi10Plain(wi10RemoveModel(d).View().Content)),
 		} {
 			if !strings.Contains(s, want) || strings.Contains(s, wi10Detected) || strings.Contains(s, wi10NoDetail) {
@@ -108,9 +107,9 @@ func TestIdentity_UpdateTitleNamesTheDeployment(t *testing.T) {
 		wi10NoURL(): "Update",
 	}
 	for d, want := range cases {
-		updated, _ := wi10UpdateModel(d).Update(key(tea.KeyEnter)) // Update Orbit
-		if got := updated.(UpdateModel); got.state != updateStateRunning {
-			t.Fatalf("state = %v, want updateStateRunning", got.state)
+		updated, _ := wi10UpdateModel(d).Update(startPlanMsg{}) // the plan run Init starts (#375)
+		if got := updated.(UpdateModel); got.state != updateStatePlanning || !got.started {
+			t.Fatalf("state = %v, want the plan run started", got.state)
 		}
 		if s := wi10Compact(wi10Plain(updated.View().Content)); !strings.Contains(s, want) {
 			t.Errorf("run screen for %+v lacks the title %q; its header reads %q", d, want, wi10Header(s))

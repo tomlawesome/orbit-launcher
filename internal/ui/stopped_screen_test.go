@@ -173,11 +173,13 @@ func stoppedUpdateIn(t *testing.T, dir string, prepare prepareEngineFunc) (Updat
 	t.Helper()
 	d := &deploy.Deployment{TargetDir: dir, AppURL: "https://mail.example.com", Image: "ghcr.io/tomlawesome/orbit@sha256:abc"}
 	m := NewUpdateModel(d, dir, "v9.9.9")
-	m.seams = engineRunSeams{prepareEngine: prepare, detect: fakeDetect("https://mail.example.com")}
+	// The plan run answers first; the stop is the apply run's (#375).
+	m.seams = engineRunSeams{prepareEngine: planFirstFor(dir, prepare), detect: fakeDetect("https://mail.example.com")}
 	s := newSink()
 	m.send = s.Send
 	m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: 80, Height: 26})
-	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit is preselected
+	m = toConfirmation(t, m, s)
+	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Yes is preselected
 	m = driveUntil(t, m, cmd, runEnded, s)
 	if m.run.state != runFailed {
 		t.Fatalf("the update did not stop (state %v):\n%s", m.run.state, screen(m))

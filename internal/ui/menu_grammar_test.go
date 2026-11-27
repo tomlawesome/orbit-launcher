@@ -101,7 +101,7 @@ func grammarScreens() []grammarScreen {
 			rows: []string{"Back"}, escShows: "Choose a deployment profile"},
 		// Questions: Cancel declines and goes where Esc goes.
 		{name: "Install stale volume", build: staleInstall, rows: []string{"Continue anyway", "Cancel"}},
-		{name: "Update confirm", build: confirmUpdate, rows: []string{"Update Orbit", "Cancel"}},
+		{name: "Update confirm", build: confirmUpdate, rows: []string{"Yes", "No"}},
 		{name: "Remove confirm", build: confirmRemove, rows: []string{"Stand down Orbit", "Cancel"}},
 		{name: "Configure confirm", build: configureConfirm,
 			rows: []string{"Change to Documents", "Cancel"}, escShows: "Choose a deployment profile"},

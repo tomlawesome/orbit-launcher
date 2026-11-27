@@ -108,6 +108,7 @@ func openRemove(t *testing.T, m AppModel) AppModel {
 // openUpdate takes the menu to Update and lets the flow start.
 func openUpdate(t *testing.T, m AppModel, pushed *sink) AppModel {
 	t.Helper()
+	m = withAmbientSender(t, m)
 	m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: 80, Height: 26})
 	m, _ = updateAs(t, m, key(tea.KeyDown)) // Install, then Update
 	m, cmd := updateAs(t, m, key(tea.KeyEnter))
@@ -433,22 +434,23 @@ func TestAppModel_UpdateActsOnTheDirectoryTheAppResolved(t *testing.T) {
 			s := newSink()
 			m = m.WithSender(s.Send).WithoutVolumeCheck()
 			m.flowSeams = engineRunSeams{
-				prepareEngine: func(ctx context.Context, targetDir, action string) (*engine.Stream, func() error, error) {
+				// The plan run answers first, naming the folder (#375).
+				prepareEngine: planFirstFor(dir, func(ctx context.Context, targetDir, action string) (*engine.Stream, func() error, error) {
 					engineDir = targetDir
 					return fakeEngine(nil, successStream()...)(ctx, targetDir, action)
-				},
+				}),
 				detect: func(string) (*deploy.Deployment, error) {
 					return &deploy.Deployment{TargetDir: dir, AppURL: "https://mail.example.test"}, nil
 				},
 			}
-			m = openUpdate(t, m, nil)
+			m = openUpdate(t, m, s)
 			shown := screen(m)
-			if !strings.Contains(shown, "Pull the latest Orbit and update this deployment") {
-				t.Fatalf("Update should open on its confirm screen:\n%s", shown)
+			if !strings.Contains(shown, "Start the update?") {
+				t.Fatalf("Update should open on its confirmation:\n%s", shown)
 			}
 			assertNamesOnly(t, "Update's confirm screen", shown, dir)
 
-			m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit
+			m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Yes
 			m = drive(t, m, cmd, s)
 			if engineDir != dir {
 				t.Errorf("Update ran the engine in %q, want the directory the app resolved, %q", engineDir, dir)

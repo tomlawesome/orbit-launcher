@@ -66,10 +66,14 @@ func profileInstall(t *testing.T) tea.Model {
 	return m
 }
 
+// confirmUpdate is Update's confirmation, once its plan run has answered
+// (#375); any later engine start is refused.
 func confirmUpdate(t *testing.T) tea.Model {
 	t.Helper()
-	m, _ := newTestUpdateModel(testDeployment(), engineRunSeams{})
-	return m
+	m, s := newTestUpdateModel(testDeployment(), engineRunSeams{prepareEngine: planFirst(func(context.Context, string, string) (*engine.Stream, func() error, error) {
+		return nil, nil, errors.New("not wanted")
+	})})
+	return toConfirmation(t, m, s)
 }
 
 func confirmRemove(t *testing.T) tea.Model {
@@ -154,7 +158,9 @@ func TestLeaveFlow_LeavingStartsNothing(t *testing.T) {
 				return nil, nil, errors.New("must not be called")
 			},
 		}
-		m, _ := newTestUpdateModel(testDeployment(), seams)
+		seams.prepareEngine = planFirst(seams.prepareEngine) // the plan run answers (#375)
+		m, s := newTestUpdateModel(testDeployment(), seams)
+		m = toConfirmation(t, m, s)
 		m2, cmd := leavePress(t, m, key(tea.KeyEsc))
 		if cmd != nil {
 			cmd()
@@ -288,6 +294,7 @@ func leaveApp(t *testing.T) AppModel {
 	m := NewAppModelNoAnimation().WithoutVolumeCheck()
 	m.flowInstalledAt = func(context.Context, *deploy.Deployment) time.Time { return time.Time{} }
 	m.targetDir = dir
+	m = withAmbientSender(t, m)
 	m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	if s := screen(m); !strings.Contains(s, "O R B I T") {
 		t.Fatalf("not on the menu:\n%s", s)
@@ -304,7 +311,7 @@ func TestLeaveFlow_AppReturnsToTheMenuFromEachFlow(t *testing.T) {
 		want string    // the flow's first screen
 	}{
 		{"Install", nil, "Choose a deployment profile"},
-		{"Update", []tea.Msg{key(tea.KeyDown)}, "Pull the latest Orbit"},
+		{"Update", []tea.Msg{key(tea.KeyDown)}, "Start the update?"},
 		{"Remove", []tea.Msg{key(tea.KeyUp), key(tea.KeyUp)}, "This stops Orbit"},
 	}
 	for _, f := range flows {

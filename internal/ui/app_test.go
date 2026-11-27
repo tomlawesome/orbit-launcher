@@ -110,32 +110,6 @@ func TestAppModel_SelectingInstallLaunchesTheInstallFlow(t *testing.T) {
 	}
 }
 
-func TestAppModel_SelectingUpdateWithAnExistingDeploymentShowsTheConfirmScreen(t *testing.T) {
-	dir := t.TempDir()
-	testutil.WriteEnvOrbit(t, filepath.Join(dir, deploy.EnvFile))
-
-	m := NewAppModel().WithoutVolumeCheck() // the Update screen looks up the install date in Docker
-	m.targetDir = dir
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 24))
-	skipArrival(tm)
-
-	teatest.WaitFor(t, tm.Output(), func(out []byte) bool {
-		return bytes.Contains(out, []byte("Install"))
-	}, teatest.WithDuration(2*time.Second))
-
-	tm.Send(tea.KeyPressMsg{Code: tea.KeyDown}) // Update
-	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
-
-	teatest.WaitFor(t, tm.Output(), func(out []byte) bool {
-		return bytes.Contains(out, []byte("Pull the latest Orbit and update this deployment"))
-	}, teatest.WithDuration(2*time.Second))
-
-	tm.Send(tea.KeyPressMsg{Code: tea.KeyEsc}) // Cancel out without ever touching Docker
-	if err := tm.Quit(); err != nil {
-		t.Fatalf("model did not quit cleanly: %v", err)
-	}
-}
-
 func TestAppModel_SelectingRepairRunsDiagnosisAndMenuReturnsToSplash(t *testing.T) {
 	m := NewAppModel()
 	m.targetDir = t.TempDir()

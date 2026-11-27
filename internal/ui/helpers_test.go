@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,6 +125,12 @@ func driveLoop[M tea.Model](t *testing.T, m M, cmd tea.Cmd, never []string, done
 	if len(pushed) > 0 {
 		queue = pushed[0]
 	}
+	ambientQueue := false
+	if queue == nil {
+		if queue = currentAmbient(); queue != nil {
+			ambientQueue = true
+		}
+	}
 	deadline := time.Now().Add(driveDeadline)
 	cmds := []tea.Cmd{cmd}
 	for i := 0; ; i++ {
@@ -155,6 +162,12 @@ func driveLoop[M tea.Model](t *testing.T, m M, cmd tea.Cmd, never []string, done
 			case msg = <-queue.msgs:
 			default:
 				if done != nil && done(m) {
+					return m
+				}
+				// The ambient sink only holds a drive open for a plan run
+				// still under way; otherwise the drive ends as one with
+				// no sink does.
+				if ambientQueue && !planRunning(m) {
 					return m
 				}
 				wait, stop := time.Until(deadline), "did not settle"
@@ -316,7 +329,7 @@ func ev(phase, component, state, reason, action string) engine.EventMsg {
 var rowLabels = map[string]bool{
 	"Install": true, "Update": true, "Configure": true, "Repair": true, "Remove": true,
 	"Change to Documents": true, "Change to Standard": true,
-	"Update Orbit": true, "Stand down Orbit": true,
+	"Yes": true, "No": true, "Stand down Orbit": true,
 	"Continue anyway": true, "Open the guided installer": true,
 	"Install again": true, "Update again": true, "Open Repair": true,
 	"Get into Orbit": true, "Copy command": true, "Copy command · copied": true,
@@ -424,4 +437,57 @@ func requireNearLinear(t *testing.T, what string, small, big int, run func(size 
 		t.Errorf("%s: %d times the input took %.1f times as long (%v for %d, %v for %d); linear work takes about 4, quadratic about 16",
 			what, big/small, ratio, shortest, small, longest, big)
 	}
+}
+
+// ambient is the sink an app opened by openFlow or openUpdate without a
+// sender of its own pushes into: Update opens with a plan run (#375), and
+// a run needs a sender. Set only by serial tests, cleared at their end,
+// so a parallel test never shares it.
+var ambient struct {
+	sync.Mutex
+	s *sink
+}
+
+func currentAmbient() *sink {
+	ambient.Lock()
+	defer ambient.Unlock()
+	return ambient.s
+}
+
+// withAmbientSender gives m the test's ambient sink when it has no sender.
+func withAmbientSender(t *testing.T, m AppModel) AppModel {
+	t.Helper()
+	if m.flowSend != nil {
+		return m
+	}
+	ambient.Lock()
+	if ambient.s == nil {
+		ambient.s = newSink()
+		t.Cleanup(func() {
+			ambient.Lock()
+			ambient.s = nil
+			ambient.Unlock()
+		})
+	}
+	s := ambient.s
+	ambient.Unlock()
+	m.flowSend = s.Send
+	return m
+}
+
+// planRunning says m is an Update whose plan run has not ended yet.
+func planRunning(m tea.Model) bool {
+	var u UpdateModel
+	switch v := m.(type) {
+	case AppModel:
+		if v.state != appStateUpdate {
+			return false
+		}
+		u = v.update
+	case UpdateModel:
+		u = v
+	default:
+		return false
+	}
+	return u.state == updateStatePlanning && u.started && (u.run.state == runPreparing || u.run.state == runStreaming)
 }

@@ -107,13 +107,13 @@ func TestAppModel_WithoutVolumeCheckNeverInterruptsInstall(t *testing.T) {
 	}
 }
 
-// Remove and Update both confirm against the deployment's identity, so
-// both start the install-date lookup the moment they take the screen.
-func TestAppModel_RemoveAndUpdateStartTheInstallDateLookup(t *testing.T) {
+// Remove confirms against the deployment's identity, so it starts the
+// install-date lookup the moment it takes the screen. Update's
+// confirmation is the plan run's plan since #375 and looks up no date.
+func TestAppModel_RemoveStartsTheInstallDateLookup(t *testing.T) {
 	want := time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC)
 	flows := map[string][]tea.Msg{
 		"Remove": {key(tea.KeyUp), key(tea.KeyUp)}, // Install wraps to Exit, then Remove
-		"Update": {key(tea.KeyDown)},
 	}
 	for name, keys := range flows {
 		for _, hermetic := range []bool{false, true} {
