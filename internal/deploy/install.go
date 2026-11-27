@@ -162,6 +162,21 @@ func WithChannel(cmd *exec.Cmd, channel string) {
 	cmd.Env = append(cmd.Env, ChannelEnv+"="+channel)
 }
 
+// WithPlan makes an update's engine command its plan run: --plan right
+// after --update, so install.sh reports what the update would do and
+// changes nothing (#375). Only an update has a plan: a command without
+// --update is a launcher bug, and it panics rather than run something
+// else.
+func WithPlan(cmd *exec.Cmd) {
+	for i, arg := range cmd.Args {
+		if arg == "--"+string(ActionUpdate) {
+			cmd.Args = append(cmd.Args[:i+1], append([]string{"--plan"}, cmd.Args[i+1:]...)...)
+			return
+		}
+	}
+	panic("deploy.WithPlan: not an update command")
+}
+
 // FolderMovedEnv asks install.sh to make the containers again in this
 // folder when the one they were made in is gone (#1576).
 const FolderMovedEnv = "ORBIT_INSTALL_FOLDER_MOVED"

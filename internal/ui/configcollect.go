@@ -581,6 +581,13 @@ func (r engineRun) handleConfigMsg(msg tea.Msg) (engineRun, tea.Cmd) {
 			return r, nil
 		}
 		r.cfg.close()
+		if r.planHeld {
+			// The settings an update's plan named missing are collected
+			// (#375): the plan is shown now, and the apply run is seeded
+			// from what was kept, so install.sh asks nothing over the pipe.
+			r.releaseRunFiles()
+			return r.readyPlan(), nil
+		}
 		// One retry per run after configuration (see handleStream).
 		r.retriedAfterConfig = true
 		return r.retryEngine()
@@ -704,7 +711,9 @@ func (r engineRun) adoptAndRetry() (engineRun, tea.Cmd) {
 		adopt = deploy.AdoptConfig
 	}
 	configTree := r.cfg.plan.configTree
-	if r.action == deploy.ActionUpdate || folderHasOwnConfig(r.targetDir) {
+	// A plan's missing settings are kept for the apply run, never written
+	// into the folder before the person has said Yes (#375).
+	if !r.planHeld && (r.action == deploy.ActionUpdate || folderHasOwnConfig(r.targetDir)) {
 		targetDir := r.targetDir
 		return r, func() tea.Msg {
 			return configAdoptedMsg{err: adopt(configTree, targetDir)}
