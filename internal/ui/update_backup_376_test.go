@@ -45,8 +45,6 @@ var (
 
 func rawLine376(s string) engine.RawLineMsg { return engine.RawLineMsg{Text: s} }
 
-func consoleView376(c ConsoleModel) string { return ansi.Strip(c.view(80, 26)) }
-
 // --- 8: the console ----------------------------------------------------------
 
 func TestUpdateBackup376_BackupIsOneMoreNotchBetweenIdentityAndAssets(t *testing.T) {
@@ -62,14 +60,14 @@ func TestUpdateBackup376_BackupIsOneMoreNotchBetweenIdentityAndAssets(t *testing
 func TestUpdateBackup376_TheThreeBackupEventsReadAsTheIssueNamesThem(t *testing.T) {
 	c := testConsole()
 	c = c.observeEvent(backupChecking.Event)
-	if s := consoleView376(c); !strings.Contains(s, "backup checking room") {
+	if s := ansi.Strip(c.view(80, 26)); !strings.Contains(s, "backup checking room") {
 		t.Errorf("no `backup checking room` entry:\n%s", s)
 	}
 	if got := c.stageWord(); got != "Backing up" {
 		t.Errorf("stage word while checking room = %q, want Backing up", got)
 	}
 	c = c.observeEvent(backupTaking.Event)
-	s := consoleView376(c)
+	s := ansi.Strip(c.view(80, 26))
 	if !strings.Contains(s, "backup taking") {
 		t.Errorf("no `backup taking` entry:\n%s", s)
 	}
@@ -80,7 +78,7 @@ func TestUpdateBackup376_TheThreeBackupEventsReadAsTheIssueNamesThem(t *testing.
 		t.Errorf("stage word while taking = %q, want Backing up", got)
 	}
 	c = c.observeEvent(backupVerified.Event)
-	if s := consoleView376(c); !strings.Contains(s, "✓ backup verified") {
+	if s := ansi.Strip(c.view(80, 26)); !strings.Contains(s, "✓ backup verified") {
 		t.Errorf("no `✓ backup verified` entry:\n%s", s)
 	}
 }
@@ -103,7 +101,7 @@ func TestUpdateBackup376_ARollbackTakesOverTheStageWordFromTheBackup(t *testing.
 func TestUpdateBackup376_AFailedBackupReadsWithItsReason(t *testing.T) {
 	for _, reason := range []string{"backup-space", "backup-failure", "backup-unverified"} {
 		c := testConsole().observeEvent(ev("backup", "backup", "failed", reason, "retry").Event)
-		if s := consoleView376(c); !strings.Contains(s, "✗ backup failed — "+reason) {
+		if s := ansi.Strip(c.view(80, 26)); !strings.Contains(s, "✗ backup failed — "+reason) {
 			t.Errorf("reason %s: no `✗ backup failed — %s` entry:\n%s", reason, reason, s)
 		}
 		if got := c.progressWord(); got != "Backing up" {
@@ -115,7 +113,7 @@ func TestUpdateBackup376_AFailedBackupReadsWithItsReason(t *testing.T) {
 func TestUpdateBackup376_AnyOtherBackupReasonKeepsTodaysStateWords(t *testing.T) {
 	for _, c := range []struct{ state, word string }{{"starting", "starting"}, {"running", "running"}, {"completed", "done"}} {
 		con := testConsole().observeEvent(ev("backup", "backup", c.state, "something-else", "x").Event)
-		if s := consoleView376(con); !strings.Contains(s, "backup "+c.word) {
+		if s := ansi.Strip(con.view(80, 26)); !strings.Contains(s, "backup "+c.word) {
 			t.Errorf("state %s with another reason: want `backup %s`:\n%s", c.state, c.word, s)
 		}
 	}
@@ -124,7 +122,7 @@ func TestUpdateBackup376_AnyOtherBackupReasonKeepsTodaysStateWords(t *testing.T)
 func TestUpdateBackup376_TheBackupPathLineIsARawLineShownVerbatim(t *testing.T) {
 	line := "update backup path=" + backupFile376
 	c := testConsole().observeRaw(line)
-	if s := consoleView376(c); !strings.Contains(s, line) {
+	if s := ansi.Strip(c.view(80, 26)); !strings.Contains(s, line) {
 		t.Errorf("the raw `update backup` line is not on the console:\n%s", s)
 	}
 }
@@ -430,7 +428,11 @@ func TestUpdateBackup376_RollbackIncompleteVocabulary(t *testing.T) {
 	} {
 		line := "update rollback result=incomplete " + c.fields + " backup=" + backupFile376
 		_, s := updateStopped376(t, 80, 30, true, rollbackIncomplete376Msgs(t, line, true)...)
-		if !strings.Contains(flat(s), c.want) {
+		var text []string
+		for _, r := range rowsOf(s) {
+			text = append(text, textOf(r))
+		}
+		if !strings.Contains(strings.Join(text, " "), c.want) { // rows keep their separators; the row may wrap
 			t.Errorf("fields %q: want the row %q:\n%s", c.fields, c.want, s)
 		}
 	}

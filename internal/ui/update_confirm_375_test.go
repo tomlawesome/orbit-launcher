@@ -649,7 +649,7 @@ func TestUpdateConfirm375_YesStartsTheApplyRunPinnedToThePlansRelease(t *testing
 		t.Fatalf("state after Yes = %v, want updateStateRunning", m.state)
 	}
 	m = driveUntil(t, m, cmd, func(mm tea.Model) bool {
-		return runIn(runStreaming)(mm) && strings.Contains(screen(mm), "Update to v0.3.11")
+		return runIn(runStreaming)(mm) && strings.Contains(screen(mm), "Update to v0.3.11") && len(probeLines375(probe)) >= 2
 	}, s)
 	lines := probeLines375(probe)
 	if len(lines) != 2 {
