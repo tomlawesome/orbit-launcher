@@ -6,13 +6,14 @@ import (
 	"testing"
 )
 
-// API these tests expect (internal/engine/update_plan.go), #374, orbit
+// API these tests expect (internal/engine/update.go), #374, orbit
 // ai/orbit#1573 note 72525 + #1984 note 72609:
 //
 //	type UpdatePlan struct {
 //		Folder, From, FromDigest, To, ToDigest, BackupDir string // percent-decoded as decodeURIComponent does
-//		Needs, Free  int64 // bytes
-//		RollbackRoom bool  // rollback-room=yes|no
+//		Needs, Free  int64 // bytes; 0 when not known
+//		NeedsKnown, FreeKnown bool // false when needs=unknown / free=unknown (never turned into a number)
+//		RollbackRoom RollbackRoomState // rollback-room=yes|no|unknown
 //		Resume       bool  // resume=yes|no
 //	}
 //	func ParseUpdatePlan(line string) (UpdatePlan, bool, error)
@@ -20,6 +21,13 @@ import (
 //	    ok=true, err!=nil: a plan line with a missing/empty/malformed required field
 //	    (bad %-escape, non-numeric needs/free, rollback-room/resume not yes|no);
 //	    the plan is then the zero value. Unknown trailing fields ignored. '+' stays '+'.
+//	type RollbackRoomState int; consts RollbackRoomUnknown (zero value), RollbackRoomYes, RollbackRoomNo
+//	    needs, free and rollback-room alone accept the word "unknown" (#374 note: engine before the
+//	    backup slices); resume stays yes|no; "unknown" for any other numeric/enum field is an error.
+//	    from and from-digest accept "none" (and any text) and keep it as given; to/to-digest "unknown"
+//	    is just a literal string.
+//	    A line leading "update plan|backup|rollback" that does not parse (bare word, no fields) is
+//	    ok=true with an error, never ok=false.
 //	type UpdateBackup struct{ Path string }          // decoded
 //	func ParseUpdateBackup(line string) (UpdateBackup, bool, error)   // "update backup path=…"; path required
 //	type UpdateRollback struct{ Result, Files, Containers, Data, Backup string }
@@ -54,7 +62,7 @@ func TestParseUpdatePlan_HappyPath(t *testing.T) {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 	want := UpdatePlan{Folder: "/srv/orbit", From: "v0.3.9", FromDigest: "sha256:ab12", To: "v0.3.11", ToDigest: "sha256:cd34",
-		BackupDir: "/srv/orbit/backups", Needs: 1288490188, Free: 51539607552, RollbackRoom: true, Resume: false}
+		BackupDir: "/srv/orbit/backups", Needs: 1288490188, Free: 51539607552, NeedsKnown: true, FreeKnown: true, RollbackRoom: RollbackRoomYes, Resume: false}
 	if p != want {
 		t.Fatalf("plan = %+v, want %+v", p, want)
 	}
@@ -67,7 +75,7 @@ func TestParseUpdatePlan_YesNoValues(t *testing.T) {
 		if !ok || err != nil {
 			t.Fatalf("%s/%s: ok=%v err=%v", tc.room, tc.resume, ok, err)
 		}
-		if p.RollbackRoom != (tc.room == "yes") || p.Resume != (tc.resume == "yes") {
+		if p.RollbackRoom != map[string]RollbackRoomState{"yes": RollbackRoomYes, "no": RollbackRoomNo}[tc.room] || p.Resume != (tc.resume == "yes") {
 			t.Errorf("%s/%s: got room=%v resume=%v", tc.room, tc.resume, p.RollbackRoom, p.Resume)
 		}
 	}
@@ -113,7 +121,7 @@ func TestParseUpdatePlan_UnknownTrailingFieldIgnored(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if p.Folder != "/srv/orbit" || !p.RollbackRoom {
+	if p.Folder != "/srv/orbit" || p.RollbackRoom != RollbackRoomYes {
 		t.Fatalf("plan = %+v", p)
 	}
 }
@@ -177,20 +185,92 @@ func TestParseUpdatePlan_BadValuesAreErrors(t *testing.T) {
 func TestParseUpdatePlan_NotAPlanLine(t *testing.T) {
 	for _, line := range []string{
 		"", "hello", "update backup path=/x", "update rollback result=complete",
-		"plan folder=/x", "phase=backup component=backup state=starting reason=backup-space action=check elapsed=1s",
-		"update plan", "update plan the folder is /srv/orbit folder=/srv/orbit",
+		"update planned maintenance", "plan folder=/x",
+		"phase=backup component=backup state=starting reason=backup-space action=check elapsed=1s",
 	} {
-		_, ok, err := ParseUpdatePlan(line)
-		if line == "update plan" || strings.HasPrefix(line, "update plan the") {
-			// plan-shaped lead but unusable: either not-a-line or an error, never a plan
-			if ok && err == nil {
-				t.Errorf("%q: accepted as a good plan", line)
-			}
-			continue
-		}
-		if ok || err != nil {
+		if _, ok, err := ParseUpdatePlan(line); ok || err != nil {
 			t.Errorf("%q: ok=%v err=%v, want not-a-plan-line (false, nil)", line, ok, err)
 		}
+	}
+}
+
+// A line leading "update plan|backup|rollback" that does not parse is a
+// malformed line the caller can show, not "some other line".
+func TestUpdateLines_BareWordIsMalformedNotOther(t *testing.T) {
+	type parse func(string) (bool, error)
+	plan := func(l string) (bool, error) { _, ok, err := ParseUpdatePlan(l); return ok, err }
+	backup := func(l string) (bool, error) { _, ok, err := ParseUpdateBackup(l); return ok, err }
+	rollback := func(l string) (bool, error) { _, ok, err := ParseUpdateRollback(l); return ok, err }
+	for _, tc := range []struct {
+		line string
+		fn   parse
+	}{
+		{"update plan the folder is /srv/orbit folder=/srv/orbit", plan},
+		{"update plan the folder is /srv/orbit", plan},
+		{"update plan", plan},
+		{"update backup the file is /x.tar path=/x.tar", backup},
+		{"update backup stuff", backup},
+		{"update backup", backup},
+		{"update rollback it went badly result=complete files=restored containers=previous data=restored backup=/b", rollback},
+		{"update rollback stuff", rollback},
+		{"update rollback", rollback},
+	} {
+		if ok, err := tc.fn(tc.line); !ok || err == nil {
+			t.Errorf("%q: ok=%v err=%v, want ok=true with an error", tc.line, ok, err)
+		}
+	}
+}
+
+func TestParseUpdatePlan_UnknownNeedsFreeRoom(t *testing.T) {
+	line := "update plan folder=/srv/orbit from=v0.3.9 from-digest=sha256:ab12 to=v0.3.11 to-digest=sha256:cd34 backup-dir=/srv/orbit/backups needs=unknown free=unknown rollback-room=unknown resume=no"
+	p, ok, err := ParseUpdatePlan(line)
+	if !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if p.NeedsKnown || p.FreeKnown || p.Needs != 0 || p.Free != 0 || p.RollbackRoom != RollbackRoomUnknown || p.Resume {
+		t.Fatalf("plan = %+v, want needs, free and rollback-room not known", p)
+	}
+	if p.RollbackRoom == RollbackRoomYes || p.RollbackRoom == RollbackRoomNo {
+		t.Fatal("unknown turned into yes/no")
+	}
+	// mixed: needs known, free unknown
+	mixed := strings.Replace(planOK, "free=51539607552", "free=unknown", 1)
+	p, ok, err = ParseUpdatePlan(mixed)
+	if !ok || err != nil || !p.NeedsKnown || p.Needs != 1288490188 || p.FreeKnown || p.Free != 0 || p.RollbackRoom != RollbackRoomYes {
+		t.Fatalf("mixed plan = %+v ok=%v err=%v", p, ok, err)
+	}
+	// known values report known, including zero
+	p, _, err = ParseUpdatePlan(strings.Replace(planOK, "needs=1288490188", "needs=0", 1))
+	if err != nil || !p.NeedsKnown || p.Needs != 0 {
+		t.Fatalf("needs=0: %+v err=%v", p, err)
+	}
+	if p, _, _ = ParseUpdatePlan(strings.Replace(planOK, "rollback-room=yes", "rollback-room=no", 1)); p.RollbackRoom != RollbackRoomNo {
+		t.Fatalf("rollback-room=no read as %v", p.RollbackRoom)
+	}
+}
+
+func TestParseUpdatePlan_UnknownOnlyWhereAllowed(t *testing.T) {
+	for _, tc := range []struct{ from, to string }{
+		{"resume=no", "resume=unknown"},
+		{"rollback-room=yes", "rollback-room=Unknown"},
+		{"needs=1288490188", "needs=Unknown"},
+	} {
+		if p, ok, err := ParseUpdatePlan(strings.Replace(planOK, tc.from, tc.to, 1)); !ok || err == nil || p != (UpdatePlan{}) {
+			t.Errorf("%s: got %+v ok=%v err=%v, want an error", tc.to, p, ok, err)
+		}
+	}
+	// to/to-digest are plain strings: the word unknown is kept literally.
+	p, _, err := ParseUpdatePlan(strings.Replace(strings.Replace(planOK, "to=v0.3.11", "to=unknown", 1), "to-digest=sha256:cd34", "to-digest=unknown", 1))
+	if err != nil || p.To != "unknown" || p.ToDigest != "unknown" {
+		t.Fatalf("to=unknown: %+v err=%v", p, err)
+	}
+}
+
+func TestParseUpdatePlan_FromNoneKept(t *testing.T) {
+	line := strings.Replace(strings.Replace(planOK, "from=v0.3.9", "from=none", 1), "from-digest=sha256:ab12", "from-digest=none", 1)
+	p, ok, err := ParseUpdatePlan(line)
+	if !ok || err != nil || p.From != "none" || p.FromDigest != "none" {
+		t.Fatalf("plan = %+v ok=%v err=%v, want from and from-digest kept as none", p, ok, err)
 	}
 }
 
