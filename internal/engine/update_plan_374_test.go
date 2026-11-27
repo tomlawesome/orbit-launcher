@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,12 @@ import (
 //	    ok=true, err!=nil: a plan line with a missing/empty/malformed required field
 //	    (bad %-escape, non-numeric needs/free, rollback-room/resume not yes|no);
 //	    the plan is then the zero value. Unknown trailing fields ignored. '+' stays '+'.
+//	    Optional trailing plan fields (absent = absent, never zero/empty-known; UpdatePlan holds a slice so
+//	    compare with reflect.DeepEqual, not ==):
+//	        RollbackNeeds int64; RollbackNeedsKnown bool   // rollback-needs=<bytes>; non-numeric/negative is an error
+//	        MissingConfig []string; MissingConfigKnown bool // missing-config=<names>: decoded, then split on spaces;
+//	                                                       // present+empty -> Known true, empty list; absent -> Known false
+//	        Backup string                                  // backup=<path>, decoded; "" when absent
 //	type RollbackRoomState int; consts RollbackRoomUnknown (zero value), RollbackRoomYes, RollbackRoomNo
 //	    needs, free and rollback-room alone accept the word "unknown" (#374 note: engine before the
 //	    backup slices); resume stays yes|no; "unknown" for any other numeric/enum field is an error.
@@ -63,7 +70,7 @@ func TestParseUpdatePlan_HappyPath(t *testing.T) {
 	}
 	want := UpdatePlan{Folder: "/srv/orbit", From: "v0.3.9", FromDigest: "sha256:ab12", To: "v0.3.11", ToDigest: "sha256:cd34",
 		BackupDir: "/srv/orbit/backups", Needs: 1288490188, Free: 51539607552, NeedsKnown: true, FreeKnown: true, RollbackRoom: RollbackRoomYes, Resume: false}
-	if p != want {
+	if !reflect.DeepEqual(p, want) {
 		t.Fatalf("plan = %+v, want %+v", p, want)
 	}
 }
@@ -110,7 +117,7 @@ func TestParseUpdatePlan_BadPercentEscapeIsAnError(t *testing.T) {
 		if !ok || err == nil {
 			t.Errorf("%q: ok=%v err=%v, want a plan line with an error", enc, ok, err)
 		}
-		if p != (UpdatePlan{}) {
+		if !reflect.DeepEqual(p, UpdatePlan{}) {
 			t.Errorf("%q: guessed a value: %+v", enc, p)
 		}
 	}
@@ -138,7 +145,7 @@ func TestParseUpdatePlan_EachRequiredFieldMissingIsAnError(t *testing.T) {
 		if !ok || err == nil {
 			t.Errorf("missing %s: ok=%v err=%v, want a plan line with an error", key, ok, err)
 		}
-		if p != (UpdatePlan{}) {
+		if !reflect.DeepEqual(p, UpdatePlan{}) {
 			t.Errorf("missing %s: guessed a value: %+v", key, p)
 		}
 		// present but empty is the same
@@ -176,7 +183,7 @@ func TestParseUpdatePlan_BadValuesAreErrors(t *testing.T) {
 		if !ok || err == nil {
 			t.Errorf("%s: ok=%v err=%v, want a plan line with an error", tc.name, ok, err)
 		}
-		if p != (UpdatePlan{}) {
+		if !reflect.DeepEqual(p, UpdatePlan{}) {
 			t.Errorf("%s: guessed a value: %+v", tc.name, p)
 		}
 	}
@@ -255,7 +262,7 @@ func TestParseUpdatePlan_UnknownOnlyWhereAllowed(t *testing.T) {
 		{"rollback-room=yes", "rollback-room=Unknown"},
 		{"needs=1288490188", "needs=Unknown"},
 	} {
-		if p, ok, err := ParseUpdatePlan(strings.Replace(planOK, tc.from, tc.to, 1)); !ok || err == nil || p != (UpdatePlan{}) {
+		if p, ok, err := ParseUpdatePlan(strings.Replace(planOK, tc.from, tc.to, 1)); !ok || err == nil || !reflect.DeepEqual(p, UpdatePlan{}) {
 			t.Errorf("%s: got %+v ok=%v err=%v, want an error", tc.to, p, ok, err)
 		}
 	}
@@ -433,7 +440,7 @@ func TestResolveUpdatePlan_Exit0WithoutPlanIsAFailure(t *testing.T) {
 		lines("update backup path=/x.tar", "phase=complete component=installer state=completed reason=done action=none elapsed=1s"),
 	} {
 		p, err := ResolveUpdatePlan(in, 0)
-		if !errors.Is(err, ErrNoUpdatePlan) || p != (UpdatePlan{}) {
+		if !errors.Is(err, ErrNoUpdatePlan) || !reflect.DeepEqual(p, UpdatePlan{}) {
 			t.Errorf("%v: plan=%+v err=%v, want ErrNoUpdatePlan", in, p, err)
 		}
 	}
@@ -442,7 +449,7 @@ func TestResolveUpdatePlan_Exit0WithoutPlanIsAFailure(t *testing.T) {
 func TestResolveUpdatePlan_Exit0MalformedPlanLineIsItsError(t *testing.T) {
 	bad := strings.Replace(planOK, "needs=1288490188", "needs=lots", 1)
 	p, err := ResolveUpdatePlan(lines(bad), 0)
-	if err == nil || errors.Is(err, ErrNoUpdatePlan) || p != (UpdatePlan{}) {
+	if err == nil || errors.Is(err, ErrNoUpdatePlan) || !reflect.DeepEqual(p, UpdatePlan{}) {
 		t.Fatalf("plan=%+v err=%v, want the plan line's own error", p, err)
 	}
 }
@@ -467,7 +474,7 @@ func TestResolveUpdatePlan_Exit1And3CarryTheTerminalFailure(t *testing.T) {
 			t.Errorf("%s: err=%v, want *UpdateFailure", tc.name, err)
 			continue
 		}
-		if p != (UpdatePlan{}) {
+		if !reflect.DeepEqual(p, UpdatePlan{}) {
 			t.Errorf("%s: returned a plan with a failure: %+v", tc.name, p)
 		}
 		if uf.ExitCode != tc.code || uf.Event.Action != tc.wantActn || !uf.Event.IsTerminalFailure() || uf.RecoveryCommand != tc.wantRec {
@@ -486,6 +493,69 @@ func TestResolveUpdatePlan_UsageAndMissingTerminalEvent(t *testing.T) {
 	for _, code := range []int{1, 3} {
 		if _, err := ResolveUpdatePlan(lines("prose only"), code); !errors.Is(err, ErrNoTerminalEvent) {
 			t.Errorf("exit %d without a terminal event: err=%v, want ErrNoTerminalEvent", code, err)
+		}
+	}
+}
+
+func TestParseUpdatePlan_OptionalTrailingFields(t *testing.T) {
+	// absent: reported as absent, never as zero or empty-known
+	p, ok, err := ParseUpdatePlan(planOK)
+	if !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if p.RollbackNeedsKnown || p.RollbackNeeds != 0 || p.MissingConfigKnown || len(p.MissingConfig) != 0 || p.Backup != "" {
+		t.Fatalf("absent optional fields not reported absent: %+v", p)
+	}
+	// present
+	line := planOK + " rollback-needs=2576980377 missing-config=ORBIT_BASE_URL%20OIDC_ISSUER backup=/srv/my%20orbit/backups/orbit-20261127-101500.tar"
+	p, ok, err = ParseUpdatePlan(line)
+	if !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if !p.RollbackNeedsKnown || p.RollbackNeeds != 2576980377 {
+		t.Errorf("rollback-needs: %+v", p)
+	}
+	if !p.MissingConfigKnown || !reflect.DeepEqual(p.MissingConfig, []string{"ORBIT_BASE_URL", "OIDC_ISSUER"}) {
+		t.Errorf("missing-config: known=%v %q, want two names", p.MissingConfigKnown, p.MissingConfig)
+	}
+	if p.Backup != "/srv/my orbit/backups/orbit-20261127-101500.tar" {
+		t.Errorf("backup = %q, want it percent-decoded", p.Backup)
+	}
+	// each alone leaves the others absent
+	p, _, err = ParseUpdatePlan(planOK + " backup=/b/o%3Dx.tar")
+	if err != nil || p.Backup != "/b/o=x.tar" || p.RollbackNeedsKnown || p.MissingConfigKnown {
+		t.Errorf("backup alone: %+v err=%v", p, err)
+	}
+	p, _, err = ParseUpdatePlan(planOK + " rollback-needs=0")
+	if err != nil || !p.RollbackNeedsKnown || p.RollbackNeeds != 0 || p.MissingConfigKnown || p.Backup != "" {
+		t.Errorf("rollback-needs=0 alone: %+v err=%v", p, err)
+	}
+	// resume=yes with backup and needs=0
+	p, _, err = ParseUpdatePlan(strings.Replace(strings.Replace(planOK, "resume=no", "resume=yes", 1), "needs=1288490188", "needs=0", 1) + " backup=/b/o.tar")
+	if err != nil || !p.Resume || !p.NeedsKnown || p.Needs != 0 || p.Backup != "/b/o.tar" {
+		t.Errorf("resume plan: %+v err=%v", p, err)
+	}
+}
+
+func TestParseUpdatePlan_MissingConfigEmptyAndSingle(t *testing.T) {
+	p, ok, err := ParseUpdatePlan(planOK + " missing-config=")
+	if !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if !p.MissingConfigKnown || len(p.MissingConfig) != 0 {
+		t.Errorf("empty missing-config: known=%v list=%q, want present and empty", p.MissingConfigKnown, p.MissingConfig)
+	}
+	p, _, err = ParseUpdatePlan(planOK + " missing-config=ORBIT_BASE_URL")
+	if err != nil || !p.MissingConfigKnown || !reflect.DeepEqual(p.MissingConfig, []string{"ORBIT_BASE_URL"}) {
+		t.Errorf("single name: %+v err=%v", p, err)
+	}
+}
+
+func TestParseUpdatePlan_BadRollbackNeedsIsAnError(t *testing.T) {
+	for _, v := range []string{"lots", "-5", "1.5", "2GB", "unknown", ""} {
+		p, ok, err := ParseUpdatePlan(planOK + " rollback-needs=" + v)
+		if !ok || err == nil || !reflect.DeepEqual(p, UpdatePlan{}) {
+			t.Errorf("rollback-needs=%q: got %+v ok=%v err=%v, want an error", v, p, ok, err)
 		}
 	}
 }
