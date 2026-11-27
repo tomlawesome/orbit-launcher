@@ -63,6 +63,9 @@ type updateScript375 struct {
 	applyStderr []string
 	applyExit   int
 	hold        bool // the apply run then sleeps, so it is still streaming
+	// applyShell is shell run by the apply run after its stdout lines
+	// (a script that prompts, for instance).
+	applyShell string
 }
 
 func shq375(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -86,11 +89,13 @@ func printf375(lines []string, stderr bool) string {
 func (sc updateScript375) body() string {
 	var b strings.Builder
 	b.WriteString("echo \"$*|${ORBIT_CHANNEL-<unset>}\" >> \"$ORBIT_TEST_PROBE_OUT\"\n")
+	b.WriteString("echo \"${ORBIT_CONFIGURE_PROMPTS-<unset>}\" >> \"$ORBIT_TEST_PROBE_OUT.prompts\"\n")
 	b.WriteString("case \" $* \" in *\" --plan \"*)\n")
 	b.WriteString(printf375(sc.plan, false))
 	fmt.Fprintf(&b, "exit %d ;;\nesac\n", sc.planExit)
 	b.WriteString(printf375(sc.apply, false))
 	b.WriteString(printf375(sc.applyStderr, true))
+	b.WriteString(sc.applyShell)
 	if sc.hold {
 		b.WriteString("sleep 20\n")
 	}
@@ -110,6 +115,8 @@ func probe375(t *testing.T) string {
 	t.Helper()
 	t.Setenv("ORBIT_CHANNEL", "x")
 	os.Unsetenv("ORBIT_CHANNEL")
+	t.Setenv("ORBIT_CONFIGURE_PROMPTS", "x")
+	os.Unsetenv("ORBIT_CONFIGURE_PROMPTS")
 	out := filepath.Join(t.TempDir(), "probe")
 	t.Setenv("ORBIT_TEST_PROBE_OUT", out)
 	return out
@@ -127,13 +134,14 @@ func probeLines375(path string) []string {
 // confirmation, the already-current dead end, or a stopped screen.
 func planDone375(m tea.Model) bool {
 	u := m.(UpdateModel)
-	return u.state == updateStatePlanned || u.state == updateStateCurrent || runEnded(m)
+	return u.state == updateStatePlanned || u.state == updateStateCurrent || u.run.state == runConfigSignInMode || runEnded(m)
 }
 
 type opts375 struct {
 	scanOff  bool
 	launcher bool
 	seams    engineRunSeams
+	dir      string // the deployment folder; a fresh temp folder when empty
 }
 
 // startPlan375 builds an Update model for a deployment, runs the plan run
@@ -143,7 +151,10 @@ func startPlan375(t *testing.T, w, h int, sc updateScript375, o opts375) (Update
 	t.Helper()
 	probe := probe375(t)
 	installScriptAt(t, sc.body())
-	dir := t.TempDir()
+	dir := o.dir
+	if dir == "" {
+		dir = t.TempDir()
+	}
 	d := &deploy.Deployment{TargetDir: dir, AppURL: "https://mail.example.com", Image: recordedImage}
 	if o.scanOff {
 		d.ScanMode = deploy.ScanModeDisabled
