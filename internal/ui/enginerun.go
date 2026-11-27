@@ -344,6 +344,9 @@ type engineRun struct {
 	// (runConfigCollect) while the engine waits for its answer.
 	stdin     io.WriteCloser
 	answering bool
+	// pipe is the apply run's prompt exchange while the launcher answers
+	// it from answers, unseen.
+	pipe promptSession
 
 	// collected is the guided configuration kept for the launcher
 	// session (collectedConfig, owned by the InstallModel): every start,
@@ -1179,6 +1182,10 @@ func (r engineRun) beginStop() (engineRun, tea.Cmd) {
 	if r.committed {
 		grace = afterCommitStopGrace(os.Getenv)
 	}
+	// A prompt waiting on the apply run's stdin gets the protocol's
+	// end-of-input abort, so the installer stops at once rather than
+	// waiting out the grace (#375).
+	r.endPrompts()
 	stream.Terminate()
 	r.state = runStopping
 	return r, func() tea.Msg {
@@ -1549,9 +1556,9 @@ func (r engineRun) stopSentence(kind stopKind) string {
 			return "The update to " + to + " failed. Orbit " + from + " is running again, with your settings and data as they were before."
 		case rollbackNotPutBack:
 			if to == "" {
-				return "The update failed and could not be fully put back. Orbit is stopped."
+				return "The update failed and couldn't be fully put back. Orbit is stopped."
 			}
-			return "The update to " + to + " failed and could not be fully put back. Orbit is stopped."
+			return "The update to " + to + " failed and couldn't be fully put back. Orbit is stopped."
 		}
 		switch kind {
 		case stoppedBeforeWriting, stoppedUndone, stoppedUndoneButDocker:

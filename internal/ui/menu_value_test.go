@@ -184,7 +184,7 @@ func TestTwoRowConfirmScreensToggleWithEitherArrow(t *testing.T) {
 		model        func(*testing.T) tea.Model
 		first, other string
 	}{
-		{"Update", confirmUpdate, "▸ Update Orbit", "▸ Cancel"},
+		{"Update", confirmUpdate, "▸ Yes", "▸ No"},
 		{"Remove", confirmRemove, "▸ Stand down Orbit", "▸ Cancel"},
 	}
 	for _, r := range rows {

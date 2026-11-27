@@ -2,11 +2,8 @@ package ui
 
 import (
 	"context"
-	"fmt"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/tomlawesome/orbit-launcher/internal/engine"
 )
 
 // An update's apply run asks for missing settings in machine prompts
@@ -18,33 +15,40 @@ import (
 
 // answerPrompt takes one whole line of the apply run's output. ok is
 // false when it is not a prompt line, for handleStream to read as its
-// own.
+// own. Every prompt line goes through a promptSession: pipe while the
+// launcher answers unseen, cfg.session while the person answers.
 func (r engineRun) answerPrompt(text string) (_ engineRun, ok bool) {
-	parsed, ok := engine.ParsePromptLine(text)
+	if r.answering {
+		session, ok := r.cfg.session.applyLine(text)
+		if !ok {
+			return r, false
+		}
+		r.cfg.session = session
+		if session.ended {
+			r.pipe = session
+			r.endPrompting()
+		}
+		return r, true
+	}
+	session, ok := r.pipe.applyLine(text)
 	if !ok {
 		return r, false
 	}
-	if p, asked := parsed.(engine.Prompt); asked && !r.answering {
-		if r.state != runStreaming {
-			// Stopping: the stop is answering it.
-			return r, true
-		}
-		if value, held := r.answers[p.Field]; held && p.Attempt <= 1 {
-			fmt.Fprintln(r.stdin, value)
-			return r, true
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		r.cfg = configCollect{stdin: r.stdin, ctx: ctx, cancel: cancel, origin: r.answers["APP_URL"]}
-		r.answering = true
-		r.state = runConfigCollect
+	r.pipe = session
+	field, _ := session.asking()
+	if field == "" || r.state != runStreaming {
+		// Not a question, or one asked while stopping, which the closed
+		// pipe answers (beginStop).
+		return r, true
 	}
-	if r.answering {
-		r.cfg.session, _ = r.cfg.session.applyLine(text)
-		switch parsed.(type) {
-		case engine.PromptAccept, engine.PromptAbort:
-			r.endPrompting()
-		}
+	if value, held := r.answers[field]; held && session.attempt() <= 1 {
+		r.pipe, _, _ = session.submit(value, r.stdin)
+		return r, true
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cfg = configCollect{stdin: r.stdin, ctx: ctx, cancel: cancel, origin: r.answers["APP_URL"], session: session}
+	r.answering = true
+	r.state = runConfigCollect
 	return r, true
 }
 
@@ -77,7 +81,8 @@ func (r *engineRun) endPrompts() {
 }
 
 // stopFromPrompt is Esc on an apply-run prompt: the engine is running,
-// so leaving is its stop, as Ctrl-C on the console is.
+// so leaving is its stop, as Ctrl-C on the console is (beginStop closes
+// the pipe, the protocol's clean abort).
 func (r engineRun) stopFromPrompt() (engineRun, tea.Cmd) {
 	r.endPrompting()
 	return r.beginStop()

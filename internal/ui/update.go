@@ -316,8 +316,21 @@ func (m UpdateModel) showPlan() UpdateModel {
 	return m
 }
 
-// Update implements tea.Model.
+// Update implements tea.Model. Once the flow is left or has ended, the
+// held answers are dropped: they can hold a secret, and nothing is left
+// to give them to (#375).
 func (m UpdateModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if u, ok := next.(UpdateModel); ok && (u.held != nil || u.run.answers != nil) {
+		if o := u.Outcome(); o.Done || o.WantsMenu || o.WantsRepair || o.LeaveNote != "" {
+			u.held, u.run.answers = nil, nil
+			return u, cmd
+		}
+	}
+	return next, cmd
+}
+
+func (m UpdateModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// See InstallModel.Update: neither message is consumed here, a resize
 	// arms no tick chain, and the engine run re-arms the one chain while
 	// it owns the screen.

@@ -314,7 +314,7 @@ const (
 	sentence4aNoPlan376   = "The update failed. The previous version is running again, with your settings and data as they were before."
 	step4a376             = "run the update again later; keep the lines above if you ask for help"
 	backupRow376          = "backup kept at " + backupFile376
-	sentence4b376         = "The update to v0.3.11 failed and could not be fully put back. Orbit is stopped."
+	sentence4b376         = "The update to v0.3.11 failed and couldn't be fully put back. Orbit is stopped."
 	step4b376             = "Run this in a terminal from the folder, then choose Update again"
 	restoreCmd376         = "bash scripts/restore.sh --recover"
 )
