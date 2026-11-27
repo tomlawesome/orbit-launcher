@@ -581,13 +581,6 @@ func (r engineRun) handleConfigMsg(msg tea.Msg) (engineRun, tea.Cmd) {
 			return r, nil
 		}
 		r.cfg.close()
-		if r.planHeld {
-			// The settings an update's plan named missing are collected
-			// (#375): the plan is shown now, and the apply run is seeded
-			// from what was kept, so install.sh asks nothing over the pipe.
-			r.releaseRunFiles()
-			return r.readyPlan(), nil
-		}
 		// One retry per run after configuration (see handleStream).
 		r.retriedAfterConfig = true
 		return r.retryEngine()
@@ -710,10 +703,17 @@ func (r engineRun) adoptAndRetry() (engineRun, tea.Cmd) {
 	if adopt == nil {
 		adopt = deploy.AdoptConfig
 	}
+	if r.planHeld {
+		// The settings an update's plan named missing are collected
+		// (#375): their answers are held (holdAnswer) for the apply
+		// run's machine prompts, and the tree is dropped unadopted, so
+		// nothing reaches the folder before the person says Yes.
+		r.cfg.close()
+		r.releaseRunFiles()
+		return r.readyPlan(), nil
+	}
 	configTree := r.cfg.plan.configTree
-	// A plan's missing settings are kept for the apply run, never written
-	// into the folder before the person has said Yes (#375).
-	if !r.planHeld && (r.action == deploy.ActionUpdate || folderHasOwnConfig(r.targetDir)) {
+	if r.action == deploy.ActionUpdate || folderHasOwnConfig(r.targetDir) {
 		targetDir := r.targetDir
 		return r, func() tea.Msg {
 			return configAdoptedMsg{err: adopt(configTree, targetDir)}
@@ -794,6 +794,9 @@ func (r engineRun) handleConfigSignInModeKey(msg tea.KeyPressMsg) (engineRun, te
 // first (#314): keys wait while it runs, then work its decision menu.
 func (r engineRun) handleConfigKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 	if msg.Code == tea.KeyEsc {
+		if r.answering {
+			return r.stopFromPrompt()
+		}
 		return r.cancelConfigToMenu()
 	}
 	switch {
@@ -810,7 +813,7 @@ func (r engineRun) handleConfigKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 	if field == "APP_URL" && r.cfg.stdin != nil {
 		r.cfg.origin = answer
 	}
-	return r, nil
+	return r.holdAnswer(field, answer), nil
 }
 
 // promptWords maps protocol field names to the same human labels

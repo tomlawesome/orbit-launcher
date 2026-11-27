@@ -56,6 +56,11 @@ type UpdateModel struct {
 	// plan is the plan run's plan, shown on the confirmation and handed
 	// to the apply run.
 	plan engine.UpdatePlan
+	// held is the answers held for install.sh's machine prompts (#375):
+	// field name to value, collected while the plan run's missing
+	// settings were asked for, and given to the apply run, which answers
+	// its prompts from them. Never written to the folder.
+	held map[string]string
 	// started is the plan run having been started: the Init message
 	// starts it once.
 	started bool
@@ -280,12 +285,11 @@ func (m UpdateModel) identityTitle(title string) string {
 
 // startPlan starts the plan run in the console: Update, nothing else
 // (the person asked to update, and the pull is the update's first act).
-// The configuration a previous run collected stays with it.
+// The answers held from a previous plan stay with it (held, #375).
 func (m UpdateModel) startPlan() (tea.Model, tea.Cmd) {
-	collected := m.run.collected
 	m.run = newEngineRun(deploy.ActionUpdate, m.targetDir, m.identityTitle("Update"), m.version).
 		withSeams(m.seams).withSend(m.send).withPlan()
-	m.run.collected = collected
+	m.run.answers = m.held
 	if m.recreate {
 		m.run = m.run.withFolderMoved("recreate")
 	}
@@ -299,7 +303,7 @@ func (m UpdateModel) startPlan() (tea.Model, tea.Cmd) {
 // it names the installed release, the refusal when a late answer named
 // another folder, otherwise the confirmation, caret on Yes.
 func (m UpdateModel) showPlan() UpdateModel {
-	m.plan = m.run.plan
+	m.plan, m.held = m.run.plan, m.run.answers
 	switch {
 	case m.lateMismatch != nil:
 		m = m.refuseOtherFolder(*m.lateMismatch)
@@ -439,14 +443,13 @@ func (m UpdateModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // startApply is Yes: the update, pinned to the plan's release (always:
-// the plan named it, and the pin makes install.sh verify it), seeded
-// from what the guided configuration collected, its title naming the
-// release (#336 answer 18a).
+// the plan named it, and the pin makes install.sh verify it), its title
+// naming the release (#336 answer 18a). Its machine prompts are answered
+// from the held answers over its stdin (#375); nothing is handed in.
 func (m UpdateModel) startApply() (tea.Model, tea.Cmd) {
-	collected := m.run.collected
 	m.run = newEngineRun(deploy.ActionUpdate, m.targetDir, m.identityTitle("Update to "+shownVersion(m.plan.To)), m.version).
 		withSeams(m.seams).withSend(m.send).withChannel(m.plan.To)
-	m.run.plan, m.run.collected, m.run.replan = m.plan, collected, true
+	m.run.plan, m.run.answers, m.run.replan = m.plan, m.held, true
 	if m.recreate {
 		m.run = m.run.withFolderMoved("recreate")
 	}

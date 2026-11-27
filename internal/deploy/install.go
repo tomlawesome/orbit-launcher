@@ -177,6 +177,20 @@ func WithPlan(cmd *exec.Cmd) {
 	panic("deploy.WithPlan: not an update command")
 }
 
+// ConfigurePromptsEnv set to "machine" makes install.sh ask for missing
+// settings in the machine prompt protocol (orbit docs/engine-events.md,
+// "Machine prompts (v0)") instead of refusing: a plan run then lists them
+// as missing-config, and an apply run asks for each one over its stdin
+// (#375, ai/orbit#1573).
+const ConfigurePromptsEnv = "ORBIT_CONFIGURE_PROMPTS"
+
+// WithMachinePrompts adds ConfigurePromptsEnv=machine to cmd's
+// environment, after whatever it already holds, so it wins over an
+// inherited value.
+func WithMachinePrompts(cmd *exec.Cmd) {
+	cmd.Env = append(cmd.Env, ConfigurePromptsEnv+"=machine")
+}
+
 // FolderMovedEnv asks install.sh to make the containers again in this
 // folder when the one they were made in is gone (#1576).
 const FolderMovedEnv = "ORBIT_INSTALL_FOLDER_MOVED"

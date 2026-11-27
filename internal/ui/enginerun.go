@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -184,7 +185,10 @@ type engineReadyMsg struct {
 	// script is the install.sh the engine was started from, kept for
 	// the run's retry.
 	script []byte
-	err    error
+	// stdin is the apply run's prompt pipe (an update's run that is not
+	// its plan run): install.sh asks over it for settings it is missing.
+	stdin io.WriteCloser
+	err   error
 }
 
 // engineStoppedMsg ends the wait after Ctrl-C: the engine has exited
@@ -329,6 +333,17 @@ type engineRun struct {
 	// again goes to the failure screen rather than round the same
 	// session for ever; a fresh start from the menu is a new run.
 	retriedAfterConfig bool
+
+	// answers is the answers an update holds for install.sh's machine
+	// prompts (#375): field name to value, filled while the plan run's
+	// missing settings are collected, and read by the apply run, which is
+	// answered from it over stdin. Nothing of it is written to the folder.
+	answers map[string]string
+	// stdin is the apply run's prompt pipe; answering is an apply-run
+	// prompt the held answers do not cover, collected in the console
+	// (runConfigCollect) while the engine waits for its answer.
+	stdin     io.WriteCloser
+	answering bool
 
 	// collected is the guided configuration kept for the launcher
 	// session (collectedConfig, owned by the InstallModel): every start,
@@ -495,19 +510,32 @@ func startEngine(ctx context.Context, script []byte, targetDir, action, profile,
 	if err != nil {
 		return engineReadyMsg{err: err}
 	}
+	update := deploy.Action(action) == deploy.ActionUpdate
 	if plan {
 		deploy.WithPlan(cmd)
+	}
+	if update {
+		// Both of an update's runs ask in machine prompts (#375): the
+		// plan run lists the missing settings, and the apply run asks
+		// for them over its stdin.
+		deploy.WithMachinePrompts(cmd)
 	}
 	deploy.WithProfile(cmd, profile)
 	deploy.WithScanner(cmd, scanner)
 	deploy.WithChannel(cmd, channel)
 	deploy.WithFolderMoved(cmd, folderMoved)
-	stream, err := engine.Start(cmd)
+	var stream *engine.Stream
+	var stdin io.WriteCloser
+	if update && !plan {
+		stream, stdin, err = engine.StartInteractive(cmd)
+	} else {
+		stream, err = engine.Start(cmd)
+	}
 	if err != nil {
 		cleanup()
 		return engineReadyMsg{err: err}
 	}
-	return engineReadyMsg{stream: stream, configTree: deploy.ConfigTreeDir(cmd), cleanup: cleanup, script: script}
+	return engineReadyMsg{stream: stream, configTree: deploy.ConfigTreeDir(cmd), cleanup: cleanup, script: script, stdin: stdin}
 }
 
 // releaseRunFiles removes what the engine run staged — install.sh and
@@ -527,6 +555,7 @@ func (r *engineRun) releaseRunFiles() {
 		}
 	}
 	r.configTree = ""
+	r.endPrompts()
 }
 
 // readEngineStream starts the one long-lived reader for an engine
@@ -611,7 +640,7 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 			if msg.stream != nil {
 				// The engine started after all: stop it as Ctrl-C stops a
 				// running one, so its EXIT trap can roll back what it began.
-				r.stream, r.cleanup, r.configTree = msg.stream, msg.cleanup, msg.configTree
+				r.stream, r.cleanup, r.configTree, r.stdin = msg.stream, msg.cleanup, msg.configTree, msg.stdin
 				r, stop := r.beginStop()
 				return r, tea.Batch(stop, readEngineStream(r.send, r.stream, engineRunStream))
 			}
@@ -628,6 +657,7 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 		r.stream = msg.stream
 		r.cleanup = msg.cleanup
 		r.configTree = msg.configTree
+		r.stdin = msg.stdin
 		if msg.script != nil {
 			r.script = msg.script
 		}
@@ -816,6 +846,11 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 		return r, nil
 
 	case engine.RawLineMsg:
+		if r.stdin != nil && !m.Truncated {
+			if r, ok := r.answerPrompt(m.Text); ok {
+				return r, nil
+			}
+		}
 		r.console = r.console.observeRaw(m.Text)
 		// Only a whole recovery-command line is a command: any other
 		// line, or a line the reader cut, clears one that came before.
@@ -846,7 +881,12 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 
 	case engine.DoneMsg:
 		r.stderrTail = m.StderrTail
-		if r.planOnly && !r.configRefused {
+		r.endPrompts()
+		if r.planOnly {
+			// A plan run's configuration refusal is a refusal like any
+			// other: the plan run runs with machine prompts, so missing
+			// settings come as missing-config, and nothing is collected
+			// or adopted into the folder before Yes (#375).
 			return r.resolvePlan(m)
 		}
 		if m.Err == nil || !r.configRefused {
@@ -900,8 +940,9 @@ func (r engineRun) resolvePlan(done engine.DoneMsg) (engineRun, tea.Cmd) {
 	var failure *engine.UpdateFailure
 	switch {
 	case err == nil && plan.MissingConfigKnown && len(plan.MissingConfig) > 0:
-		// The tree install.sh handed over is the session's: kept until
-		// the configuration is over, as a refusal's is.
+		// The tree install.sh handed over is the session's, kept until
+		// the collection is over; the answers are held (answers), and the
+		// tree is dropped unadopted (adoptAndRetry).
 		r.plan, r.planHeld = plan, true
 		return r.beginConfigCollect()
 	case err == nil:
@@ -1059,6 +1100,9 @@ func (r engineRun) handleKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 				r.cancelPrepare()
 			}
 			return r, nil
+		}
+		if r.state == runConfigCollect && r.answering {
+			r.endPrompting()
 		}
 		if r.state == runStreaming && r.stream != nil {
 			return r.beginStop()

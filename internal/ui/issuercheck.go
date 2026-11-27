@@ -240,5 +240,5 @@ func (r engineRun) sendConfigAnswer(value string) engineRun {
 	if field == "APP_URL" && r.cfg.stdin != nil {
 		r.cfg.origin = answer
 	}
-	return r
+	return r.holdAnswer(field, answer)
 }
