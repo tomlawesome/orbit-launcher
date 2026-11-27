@@ -802,6 +802,13 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 	switch m := msg.(type) {
 	case engine.EventMsg:
+		if r.state == runStopping && m.Event.NeedsConfiguration() {
+			// A stop closes the prompt pipe, and an installer that was
+			// asking answers with the configuration refusal: that is the
+			// stop the person asked for, not a refusal to collect for, so
+			// it ends as the same stop with no prompt open does (#375).
+			return r, nil
+		}
 		r.console = r.console.observeEvent(m.Event)
 		r.sawEvent = true
 		if m.Event.Phase == engine.PhaseRollback {
