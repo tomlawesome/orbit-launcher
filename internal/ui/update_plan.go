@@ -189,13 +189,16 @@ func rollbackRoomLine(p engine.UpdatePlan) string {
 	return rollbackRoomNoFigure
 }
 
+// launcherFoldedLead is the launcher offer folded on a short screen: the
+// box goes and the Copy command row still copies the whole command.
+const launcherFoldedLead = "to update the launcher as well, Copy command copies the installer command"
+
 // viewPlanned is the confirmation. On a screen too short for it the
-// blank row after the paragraph gives way first, then the one before it
-// (the splash's rule); the rows, the room line and the menu never do.
+// launcher offer folds to one lead line; nothing else gives way.
 func (m UpdateModel) viewPlanned() string {
 	p := m.plan
 	edge := textArea(m.width)
-	var top, para, bottom strings.Builder
+	var top, para strings.Builder
 	writeHeader(&top, style.AccentText.Render(style.SymbolMark), "Update Orbit")
 	for _, row := range planBlock(updatePlanRows(p), edge) {
 		fmt.Fprintln(&top, row)
@@ -214,27 +217,35 @@ func (m UpdateModel) viewPlanned() string {
 	// At the screen's edge, as the confirmation's prose always wrapped (#274).
 	writeWrappedIn(&para, style.MutedText, paragraph, measure(m.width, m.width), edge)
 
-	if m.launcherKnown() {
-		// Wrapped and boxed as Remove's done screen is (#271, #277).
-		writeWrappedIn(&bottom, style.Tagline, "to update the launcher as well, copy and run", measure(m.width, proseWidth), edge)
-		writeCommandBox(&bottom, wrapShellCommand(launcherInstallWords(), m.width-8))
-		fmt.Fprintln(&bottom)
+	// bottomPart is the launcher offer, the question and the rows; folded,
+	// the offer is one faint lead naming the Copy command row, with no box.
+	bottomPart := func(folded bool) string {
+		var b strings.Builder
+		if m.launcherKnown() {
+			if folded {
+				writeWrappedIn(&b, style.Tagline, launcherFoldedLead, measure(m.width, m.width), edge) // at the edge, as the paragraph
+			} else {
+				// Wrapped and boxed as Remove's done screen is (#271, #277).
+				writeWrappedIn(&b, style.Tagline, "to update the launcher as well, copy and run", measure(m.width, proseWidth), edge)
+				writeCommandBox(&b, wrapShellCommand(launcherInstallWords(), m.width-8))
+			}
+			fmt.Fprintln(&b)
+		}
+		fmt.Fprintln(&b, style.Ink.Render(question))
+		rows := m.planned
+		if m.copied {
+			rows = rows.over(copiedRows(rows.items))
+		}
+		rows.write(&b)
+		return b.String()
 	}
-	fmt.Fprintln(&bottom, style.Ink.Render(question))
-	rows := m.planned
-	if m.copied {
-		rows = rows.over(copiedRows(rows.items))
-	}
-	rows.write(&bottom)
 
-	count := func(b *strings.Builder) int { return strings.Count(b.String(), "\n") }
-	total := count(&top) + count(&para) + count(&bottom) + 2
-	before, after := "\n", "\n"
-	if total > m.height {
-		after, total = "", total-1
+	// The one yield (design §1b Height): when the block is taller than
+	// the body the launcher offer folds. Blank rows never yield.
+	head := top.String() + "\n" + para.String() + "\n"
+	bottom := bottomPart(false)
+	if strings.Count(head+bottom, "\n") > m.height {
+		bottom = bottomPart(true)
 	}
-	if total > m.height {
-		before = ""
-	}
-	return skyBlock(m.star, m.width, m.height, top.String()+before+para.String()+after+bottom.String())
+	return skyBlock(m.star, m.width, m.height, head+bottom)
 }
