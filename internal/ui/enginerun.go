@@ -291,6 +291,9 @@ type engineRun struct {
 	rollback    *engine.UpdateRollback
 	backingUp   bool
 	rollingBack bool
+	// gating is the health gate after a completed rollback, until the
+	// installer's terminal event or exit: a stop waits it out (#376).
+	gating bool
 
 	state   engineRunState
 	console ConsoleModel
@@ -824,6 +827,12 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 			case engine.StateCompleted, engine.StateFailed, engine.StateBlocked:
 				r.rollingBack = false
 			}
+			// A completed rollback is followed by the health gate, which
+			// runs until the installer's terminal event or exit.
+			r.gating = m.Event.State == engine.StateCompleted
+		}
+		if m.Event.IsTerminalFailure() || m.Event.IsSuccess() {
+			r.gating = false
 		}
 		if m.Event.Phase == engine.PhaseOptional {
 			r.optionalSeen = true
@@ -891,6 +900,7 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 
 	case engine.DoneMsg:
 		r.stderrTail = m.StderrTail
+		r.gating = false
 		r.endPrompts()
 		if r.planOnly {
 			// A plan run's configuration refusal is a refusal like any
@@ -1205,10 +1215,11 @@ func (r engineRun) beginStop() (engineRun, tea.Cmd) {
 	}
 }
 
-// held says a stop is waiting out an update's backup or rollback, which
-// the launcher never cuts short (#376).
+// held says a stop is waiting out an update's backup, rollback or the
+// health gate after a completed rollback, which the launcher never cuts
+// short (#376).
 func (r engineRun) held() bool {
-	return r.action == deploy.ActionUpdate && (r.backingUp || r.rollingBack)
+	return r.action == deploy.ActionUpdate && (r.backingUp || r.rollingBack || r.gating)
 }
 
 // quitNow ends the run and the launcher, killing the engine first if
@@ -1601,6 +1612,11 @@ func (r engineRun) nextSteps(kind stopKind) []string {
 	if r.action == deploy.ActionUpdate {
 		switch r.rollbackOutcome(kind) {
 		case rollbackPutBack:
+			if r.recoveryCommand != "" {
+				// The installer left a command to run: that is the next
+				// step, under its box, before an update again.
+				return []string{"Run this in a terminal from the folder, then choose Update again"}
+			}
 			return []string{"run the update again later; keep the lines above if you ask for help"}
 		case rollbackNotPutBack:
 			if r.recoveryCommand != "" {
@@ -1726,6 +1742,8 @@ func (r engineRun) view(width, height int) string {
 				text, words = "finishing the backup first", "the backup is taken and checked before the update stops — nothing has been changed"
 			case r.rollingBack:
 				text, words = "finishing the rollback first", "the previous version is being put back — this can take several minutes"
+			case r.gating:
+				text, words = "finishing the health check first", "the previous version is back and being checked before the update stops — this can take a few minutes"
 			case r.committed:
 				words = "the installer finishes the step it is on, then puts the previous version back — this can take a few minutes"
 			}
