@@ -59,9 +59,10 @@ refused() {
   [ "$status" -ne 0 ]
   [ -n "$stderr" ]
   [ "$(printf '%s\n' "$stderr" | wc -l)" -eq 1 ]
+  # Not `run grep`: in bats 1.14.0 (CI) a second `run` clears $stderr, which the
+  # tests check after this.
   if [ -e "$work/calls.log" ]; then
-    run grep -v '^ttyd --version' "$work/calls.log"
-    [ -z "$output" ]
+    [ -z "$(grep -v '^ttyd --version' "$work/calls.log" || true)" ]
   fi
   [ ! -e "$repo/docs/images/launcher-menu.png" ]
 }
