@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"sync/atomic"
 	"syscall"
@@ -66,4 +68,34 @@ func withHangupInput(send func(tea.Msg)) tea.ProgramOption {
 		return func(*tea.Program) {}
 	}
 	return tea.WithInput(&hangupInput{File: os.Stdin, send: send})
+}
+
+// runError turns Program.Run's error into the one the launcher exits on.
+//
+// Bubble Tea v2.2.0 reports the first failed write to the terminal from
+// Run. A terminal that has gone cannot be drawn to, so that is a hang-up,
+// not a failure (#335, #381): the write-side counterpart of hangupInput.
+// A write error with EIO, EPIPE or a closed file is treated as no error,
+// unless the program was killed, panicked or interrupted. The engine's
+// outcome is in the final model, which Run still returns, so the exits
+// after it are unchanged.
+//
+// A nil error with interrupted set still ends the launcher as an
+// interrupt, as it did when Bubble Tea's handler turned it into
+// ErrInterrupted; it only waits for the stop to clean up first. Every
+// other error is returned unchanged.
+func runError(err error, interrupted bool) error {
+	var pe *fs.PathError
+	if err != nil &&
+		!errors.Is(err, tea.ErrProgramKilled) &&
+		!errors.Is(err, tea.ErrProgramPanic) &&
+		!errors.Is(err, tea.ErrInterrupted) &&
+		errors.As(err, &pe) && pe.Op == "write" &&
+		(errors.Is(pe, syscall.EIO) || errors.Is(pe, syscall.EPIPE) || errors.Is(pe, os.ErrClosed)) {
+		err = nil
+	}
+	if err == nil && interrupted {
+		return tea.ErrInterrupted
+	}
+	return err
 }
