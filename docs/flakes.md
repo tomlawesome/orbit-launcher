@@ -36,6 +36,6 @@ delete the heading.
 
 - 2026-11-21 · 382d7c7 · pipeline 5097 / fast job 60918 · `timeout's last screen = "", want the half-drawn host`: the virtual terminal had not drawn the first write within the test's 300 ms wait; the package passed in the retry 61046 on the same code
 
-## TestGroupB_W1_TwoSecondLimitHolds (internal/deploy)
+## TestSplashProbe_TheTwoReadsRunInParallel (internal/ui)
 
-- 2026-11-25 · 958dff3 · pipeline 5409 / fast job 65212 · `the probe took 3.792750676s, want it to give up at about 2 s`, in the non-root rerun (`scripts/ci/nonroot-tests.sh`); retry 65332 passed
+- 2026-11-30 · c21316d (Renovate ci-tools pins only) · pipeline 5972 / fast job 72429 · `splash_containers_test.go:119: message took 1.858036738s, want under 500ms (reads in parallel)`; dev's scheduled pipeline 5969 passed on the same Go code
