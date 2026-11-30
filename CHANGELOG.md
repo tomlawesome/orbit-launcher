@@ -25,6 +25,8 @@ Releases before v0.4.7 are described on their GitLab release pages only.
 - The launcher's screens are styled with lipgloss v2.1.1, the library that
   sets their colours and layout, and its text helper ansi v0.11.10. Nothing
   on the screens changes.
+- The launcher's terminal framework is bubbletea v2.2.0 (was v2.1.2) and its
+  text helper ansi is v0.12.0 (was v0.11.10). Nothing on the screens changes.
 
 ## [0.4.8] - 2026-11-23
 
