@@ -744,7 +744,7 @@ func TestMaintenanceModel_NoticeOf500CharactersIsAccepted(t *testing.T) {
 	m, _ = updateAs(t, m, key(tea.KeyEnter))
 	has(t, m, titleWhen)
 	m, _ = updateAs(t, m, key(tea.KeyEnter))
-	m = runTo(t, m, s, "Orbit is closed for maintenance")
+	runTo(t, m, s, "Orbit is closed for maintenance")
 	if len(*calls) != 1 || (*calls)[0].notice != notice {
 		t.Errorf("calls = %+v, want the 500-character notice passed whole", *calls)
 	}
