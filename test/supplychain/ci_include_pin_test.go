@@ -274,3 +274,27 @@ func TestBatchSnippetsMatchTheTemplates(t *testing.T) {
 		}
 	}
 }
+
+// The template clones its scan script by tag unless PRIVATE_DETAILS_SHA names
+// a commit; that commit must be the include's, or the script run is not the
+// one pinned (#386).
+func TestScanScriptPinMatchesInclude(t *testing.T) {
+	doc := loadCI(t, readRepoFile(t, ".gitlab-ci.yml"))
+	job := doc.root.vals["private-details"]
+	if job == nil || job.kind != 'm' || job.vals["variables"] == nil {
+		t.Fatal("the private-details job has no variables")
+	}
+	v := job.vals["variables"].vals["PRIVATE_DETAILS_SHA"]
+	if v == nil {
+		t.Fatal("the private-details job does not set PRIVATE_DETAILS_SHA, so it clones its scan script by tag")
+	}
+	ref := ""
+	for _, e := range includeEntries(t) {
+		if e.file == "scripts/private-details/ci-template.yml" {
+			ref = e.ref
+		}
+	}
+	if v.str != ref {
+		t.Errorf("PRIVATE_DETAILS_SHA = %q but the private-details include pins %q: move both together", v.str, ref)
+	}
+}

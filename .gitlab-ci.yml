@@ -53,13 +53,15 @@
 # or API and create it again on other code, and this template is merged into
 # every pipeline here, including the push to main and jobs it could send to
 # the privileged runner; #192 cannot see a change made in another repository.
-# A new private-details tag is adopted by moving this commit and the comment
-# on the same line together. The agreement is checked wherever an agent-infra
-# checkout exists; CI checks the format only. Until the
-# template can take a commit, its job still clones the scan script by tag.
+# PRIVATE_DETAILS_SHA, at the `private-details` job below, names the same
+# commit, so the scan script the job clones is the pinned one too (#386).
+# A new private-details tag is adopted by moving this commit, that variable
+# and the comment on the same line together. The commit and the variable are
+# checked against each other in CI; the tag wherever an agent-infra checkout
+# exists.
 include:
   - project: ai/agent-infra
-    ref: c93bc8e78bf5807b8f2c2f5d7c13784f4a54746d  # private-details/v3
+    ref: 0116e27881c0a7682129ce8d10a81e36be2e2d42  # private-details/v5
     file: scripts/private-details/ci-template.yml
   # Batch branches (ai/agent-infra#114, decision 66a). Pinned to the commit
   # each tag names, as above. catchup-check: a chore/catchup-* merge request
@@ -675,6 +677,9 @@ private-details:
     # was adopted (#245): older merge commits name the assistant's account,
     # and old messages name its branches, which no path entry can allow.
     PRIVATE_DETAILS_SINCE: 04f7b59efeaf4b41d57ffb29f525ca212fd39bf0
+    # The include's commit (see `include:`): the job fetches the scan
+    # script at this commit instead of following the tag.
+    PRIVATE_DETAILS_SHA: 0116e27881c0a7682129ce8d10a81e36be2e2d42
 
 # --- code scanners (#322, #323) -------------------------------------------
 #
