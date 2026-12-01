@@ -96,16 +96,21 @@ func updateIntoImport(t *testing.T, binPath, dir, tmp, scriptURL string, copied 
 	}
 	console.send("\r")
 
-	// A busy shared runner copied as few as 120 secrets a second, so the
-	// wait allows for that; a launcher that stops copying still fails here.
+	// The wait fails only when the copy stops: no new secret for 60 s. A
+	// total deadline failed on busy shared runners however long it was
+	// (#305: 120 secrets a second; #385: about 63, still copying when 2
+	// minutes ran out). The package's -timeout still bounds the whole run.
 	// Each count lists a folder of thousands of files, so it is taken every
 	// 50 ms, not every 2 ms, to leave the copy the CPU it is waiting on (#305).
-	deadline := time.Now().Add(2 * time.Minute)
-	for importedSecrets(tmp) < copied {
-		if time.Now().After(deadline) {
-			t.Fatalf("the import never reached %d secrets (now %d):\n%s", copied, importedSecrets(tmp), vtscreen.Screen(console.term))
-		}
+	const stall = 60 * time.Second
+	last, lastGrew := importedSecrets(tmp), time.Now()
+	for last < copied {
 		time.Sleep(50 * time.Millisecond)
+		if n := importedSecrets(tmp); n > last {
+			last, lastGrew = n, time.Now()
+		} else if time.Since(lastGrew) > stall {
+			t.Fatalf("the import stopped short of %d secrets: %d, none new for %s:\n%s", copied, n, stall, vtscreen.Screen(console.term))
+		}
 	}
 	if n := importedSecrets(tmp); n >= importSecrets {
 		t.Fatalf("setup: the import had finished (%d secrets) before the quit could land", n)
