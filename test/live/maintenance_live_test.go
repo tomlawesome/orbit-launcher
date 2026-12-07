@@ -24,11 +24,16 @@ const (
 	screenMaintenanceWhen      = "When will Orbit be back?"
 	screenMaintenanceConfirm   = "Close Orbit for maintenance?"
 	screenMaintenanceStarted   = "Orbit is closed for maintenance"
-	screenReopenConfirm        = "Reopen Orbit?"
-	screenMaintenanceEnded     = "Orbit is open again"
-	splashClosedWord           = "maintenance"
-	splashClosedLine           = "closed to users"
-	splashOpenWord             = "alive"
+	// The default notice also reads "Orbit is closed for maintenance ...",
+	// and the confirm screen shows it, so the started screen is known by
+	// this line, which only it has: an Enter sent while the run is still
+	// working is dropped (pipeline 6691).
+	screenMaintenanceStartedOnly = "Reopen from this menu"
+	screenReopenConfirm          = "Reopen Orbit?"
+	screenMaintenanceEnded       = "Orbit is open again"
+	splashClosedWord             = "maintenance"
+	splashClosedLine             = "closed to users"
+	splashOpenWord               = "alive"
 )
 
 // TestLive_MaintenanceCloseThenReopen is #242's live step: on a fresh
@@ -73,7 +78,7 @@ func TestLive_MaintenanceCloseThenReopen(t *testing.T) {
 		session.send("\r") // empty: no end time stated
 		session.mustSoon(screenMaintenanceConfirm)
 		session.send("\r") // Close Orbit selected by default
-		session.mustSoon(screenMaintenanceStarted)
+		session.mustSoonScreen(screenMaintenanceStarted, screenMaintenanceStartedOnly, "Menu")
 		session.send("\r") // Menu
 		session.mustSoonScreen(splashClosedWord, splashClosedLine)
 
@@ -84,7 +89,7 @@ func TestLive_MaintenanceCloseThenReopen(t *testing.T) {
 		session.send("\r")
 		session.mustSoon(screenReopenConfirm)
 		session.send("\r") // Reopen Orbit selected by default
-		session.mustSoon(screenMaintenanceEnded)
+		session.mustSoonScreen(screenMaintenanceEnded, "Menu")
 		session.send("\r") // Menu
 		session.mustSoon(splashOpenWord)
 		if screen := vtscreen.Screen(session.term); strings.Contains(screen, splashClosedLine) {
