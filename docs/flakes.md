@@ -35,3 +35,7 @@ delete the heading.
 ## TestScreenWait_FindsTextSplitAcrossRedraws (test/internal/vtscreen)
 
 - 2026-11-21 · 382d7c7 · pipeline 5097 / fast job 60918 · `timeout's last screen = "", want the half-drawn host`: the virtual terminal had not drawn the first write within the test's 300 ms wait; the package passed in the retry 61046 on the same code
+
+## TestAppModel_MaintenanceRowOpensTheFlowAndEscComesBack (internal/ui)
+
+- 2026-12-07 · a15f6c4 · pipeline 6699 / fast · the 2 s wait for the splash menu timed out with only stars drawn; same internal/ui code passed in pipeline 6691
