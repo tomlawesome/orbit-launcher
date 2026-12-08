@@ -75,7 +75,7 @@ func TestRenovateMcrCustomDatasource(t *testing.T) {
 		t.Errorf("format = %q, want json", ds.Format)
 	}
 	tr := strings.Join(ds.Transforms, "\n")
-	for _, want := range []string{"-noble", "version", "name", "releaseTimestamp", "createdDate", "digest"} {
+	for _, want := range []string{`$contains(name, "-noble")`, `"version": name`, `"releaseTimestamp": createdDate`, `"digest": digest`} {
 		if !strings.Contains(tr, want) {
 			t.Errorf("transformTemplates %q lack %q", ds.Transforms, want)
 		}
