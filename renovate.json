@@ -32,7 +32,27 @@
   "osvVulnerabilityAlerts": true,
   "enabledManagers": ["gomod", "github-actions", "gitlabci", "custom.regex", "npm"],
   "postUpdateOptions": ["gomodTidy"],
+  "customDatasources": {
+    "mcr": {
+      "description": "MCR's catalog API, for the Playwright image (#360). MCR's registry gives no release dates, so minimumReleaseAge held every update of the image through the docker datasource; the catalog lists each tag's createdDate and digest. Only -noble tags are offered: the pins use Ubuntu noble, and the catalog's 18,000-odd tags make any heavier filter take minutes.",
+      "defaultRegistryUrlTemplate": "https://mcr.microsoft.com/api/v1/catalog/{{replace 'mcr.microsoft.com/' '' packageName}}/tags?reg=mar",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": $[$contains(name, \"-noble\")].{\"version\": name, \"releaseTimestamp\": createdDate, \"digest\": digest}}"
+      ]
+    }
+  },
   "customManagers": [
+    {
+      "description": "The Playwright image's two pins, PLAYWRIGHT_IMAGE here and the visual job's container in GitHub's workflow, read through the MCR catalog above so they carry a release date (#360). The docker lookups of the same pins are turned off in packageRules.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.gitlab-ci\\.yml$/", "/^\\.github/workflows/visual-regression\\.yml$/"],
+      "matchStrings": [
+        "(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "custom.mcr",
+      "versioningTemplate": "docker"
+    },
     {
       "description": "The pipeline pins its job images in the top-level variables block -- GO_IMAGE, PLAYWRIGHT_IMAGE, UBUNTU_IMAGE -- and the jobs reference them as $GO_IMAGE, $PLAYWRIGHT_IMAGE and $UBUNTU_IMAGE. The gitlabci manager reads image: and services: keys, so it sees the variable references and never the pins themselves. This reads the pins directly.",
       "customType": "regex",
@@ -121,6 +141,12 @@
       "description": "No digest-only updates for the Playwright image (#347). Each pin of it would otherwise get two upgrades in the playwright branch, a version update and a digest refresh of the current tag; Renovate logs an upgrade collision and the image stayed behind while @playwright/test moved (!281). A version update brings its own digest. The cost: a rebuilt image under the same tag is not picked up, so the image moves only with a Playwright version, which is how the lockstep rule wants it.",
       "matchPackageNames": ["mcr.microsoft.com/playwright"],
       "matchUpdateTypes": ["digest"],
+      "enabled": false
+    },
+    {
+      "description": "The Playwright image is looked up through custom.mcr only (#360). The docker datasource also finds both pins, through the _IMAGE manager above and GitHub's container key, but has no release dates, so its updates would sit held by minimumReleaseAge beside the dated ones. Restricted to docker so the custom.mcr lookups stay on; after every rule that could re-enable the package.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mcr.microsoft.com/playwright"],
       "enabled": false
     },
     {
