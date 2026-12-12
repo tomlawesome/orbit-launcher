@@ -147,7 +147,7 @@ variables:
   # The live test stands up a real Orbit through orbit's install.sh, which was
   # proven on GitHub's Ubuntu runner (see live-install-test.yml's header for the
   # Debian leg that was tried and dropped).
-  UBUNTU_IMAGE: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+  UBUNTU_IMAGE: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
   # The live test's second leg (#183): the same install on Fedora, so a
   # distribution difference in Docker, Compose or the base tools shows up
   # before a user finds it. fedora:45 is Docker Hub's `latest` (2026-11-21);
@@ -192,8 +192,8 @@ variables:
   # Each *_VERSION here is the release tag, v included, because Renovate's
   # checksum lookup asks GitHub for that tag (#356).
   # renovate: datasource=github-release-attachments depName=aquasecurity/trivy
-  TRIVY_VERSION: "v0.76.2"
-  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+  TRIVY_VERSION: "v0.77.0"
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
   # renovate: datasource=github-release-attachments depName=golangci/golangci-lint
   GOLANGCI_LINT_VERSION: "v2.15.0"
   GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
@@ -696,9 +696,9 @@ private-details:
 # toolchain to type-check) uses $GO_IMAGE.
 
 # Trivy's vulnerability and licence databases are fetched at run time and
-# cached by GitLab, never committed. Trivy 0.76.2's checksums file was checked
+# cached by GitLab, never committed. Trivy 0.77.0's checksums file was checked
 # with cosign (its .sigstore.json bundle, identity aquasecurity/trivy on
-# GitHub Actions) when the pin was taken, on 2026-11-13. The gate blocks on
+# GitHub Actions) when the pin was taken, on 2026-12-12. The gate blocks on
 # every High and Critical finding; when one has no fix and blocks merges, the
 # way back is a dated entry in .trivyignore (its header says what each needs),
 # not --ignore-unfixed.
