@@ -698,7 +698,7 @@ private-details:
 # Trivy's vulnerability and licence databases are fetched at run time and
 # cached by GitLab, never committed. Trivy 0.77.0's checksums file was checked
 # with cosign (its .sigstore.json bundle, identity aquasecurity/trivy on
-# GitHub Actions) when the pin was taken, on 2026-11-13. The gate blocks on
+# GitHub Actions) when the pin was taken, on 2026-12-12. The gate blocks on
 # every High and Critical finding; when one has no fix and blocks merges, the
 # way back is a dated entry in .trivyignore (its header says what each needs),
 # not --ignore-unfixed.
