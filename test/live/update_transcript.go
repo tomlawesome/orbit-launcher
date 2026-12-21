@@ -3,6 +3,7 @@ package live
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // What the update legs read of the installer (#377): its own lines, kept by a
@@ -47,8 +49,15 @@ mkfifo "$pipes/out" "$pipes/err" || exit 1
 tee_out=$!
 ( trap '' INT TERM HUP; exec tee -a "$out.stderr" <"$pipes/err" >&2 ) &
 tee_err=$!
-bash "$real" "$@" >"$pipes/out" 2>"$pipes/err"
+bash "$real" "$@" <&0 >"$pipes/out" 2>"$pipes/err" &
+pid=$!
+# A stop sent to the wrapper goes on to the installer, which holds its backup
+# and rollback through it; the wrapper then waits for it to finish.
+for sig in INT TERM HUP; do trap "kill -$sig $pid 2>/dev/null" "$sig"; done
+wait "$pid"
 status=$?
+while kill -0 "$pid" 2>/dev/null; do wait "$pid"; status=$?; done
+trap - INT TERM HUP
 wait "$tee_out" "$tee_err"
 printf '%s\n' "$status" >"$out.status"
 rm -rf "$pipes"
@@ -77,6 +86,21 @@ func realInstallerSource(get func(string) string) (path, url string, err error) 
 		url = ""
 	}
 	return path, url, nil
+}
+
+// readTranscriptWithin is readTranscript, trying again until wait has passed:
+// the launcher can draw its last screen a moment before the wrapper writes the
+// status. Only a missing status or copy is waited for; the first read that
+// succeeds is returned.
+func readTranscriptWithin(outPath string, wait time.Duration) (installerTranscript, error) {
+	until := time.Now().Add(wait)
+	for {
+		tr, err := readTranscript(outPath)
+		if err == nil || !time.Now().Before(until) {
+			return tr, err
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // installerTranscript is what the wrapper kept of one launcher session's
@@ -254,21 +278,35 @@ func backupFileProblem(path string) string {
 // write-ahead record (`orbit-install-backups/<stamp>/update-record`, removed
 // by a healthy update and by a complete rollback; left only when a rollback
 // could not finish) and the rollback's "do not start" guard.
-func leftoverUpdateState(dir string) []string {
+//
+// A folder that does not exist holds nothing; one that cannot be read is an
+// error, never "no leftovers".
+func leftoverUpdateState(dir string) ([]string, error) {
 	var left []string
 	root := filepath.Join(dir, "orbit-install-backups")
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && d.Name() == "update-record" {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.IsDir() && d.Name() == "update-record" {
 			left = append(left, path)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, fmt.Errorf("look for a leftover update record under %s: %w", root, err)
+	}
 	guard := filepath.Join(dir, ".orbit-install-staging.rollback")
 	if _, err := os.Lstat(guard); err == nil {
 		left = append(left, guard)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("look for the rollback guard %s: %w", guard, err)
 	}
 	sort.Strings(left)
-	return left
+	return left, nil
 }
 
 // snapshotFiles hashes the files under each of rels (a file, or a folder
@@ -341,8 +379,13 @@ func lostOrChanged(before, after map[string]string) []string {
 	return out
 }
 
-// appContainer is one orbit-app container as `docker ps` lists it.
-type appContainer struct{ ID, Image string }
+// appContainer is one orbit-app container as `docker ps` lists it, with the
+// repo digests of the image it was created from (`docker image inspect`), which
+// name the release even when `docker ps` shows a tag or an image ID.
+type appContainer struct {
+	ID, Image   string
+	RepoDigests []string
+}
 
 // parseAppContainers reads `docker ps --no-trunc --format '{{.ID}}\t{{.Image}}'`.
 func parseAppContainers(out string) []appContainer {
@@ -358,7 +401,8 @@ func parseAppContainers(out string) []appContainer {
 }
 
 // onImage is the containers created from the image with manifest digest
-// digest (sha256:<hex>): the reference a container was created from names it.
+// digest (sha256:<hex>): the reference a container was created from names it,
+// or one of its image's repo digests does.
 // An empty digest matches nothing, so a caller that lost it kills nothing.
 func onImage(cs []appContainer, digest string) []appContainer {
 	if digest == "" {
@@ -366,7 +410,13 @@ func onImage(cs []appContainer, digest string) []appContainer {
 	}
 	var out []appContainer
 	for _, c := range cs {
-		if strings.Contains(c.Image, digest) {
+		match := strings.Contains(c.Image, digest)
+		for _, rd := range c.RepoDigests {
+			if strings.HasSuffix(rd, "@"+digest) {
+				match = true
+			}
+		}
+		if match {
 			out = append(out, c)
 		}
 	}

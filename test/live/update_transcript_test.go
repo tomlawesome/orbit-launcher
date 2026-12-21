@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const (
@@ -193,6 +195,52 @@ func TestTranscriptWrapper_PassesThroughAndKeepsACopy(t *testing.T) {
 	}
 }
 
+// A TERM sent to the wrapper reaches the installer, which finishes its own
+// way; the wrapper waits and exits with its status.
+func TestTranscriptWrapper_ForwardsStopsAndWaits(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	if _, err := exec.LookPath("mkfifo"); err != nil {
+		t.Skip("mkfifo not available")
+	}
+	dir := t.TempDir()
+	real := filepath.Join(dir, "install.sh")
+	fake := "#!/usr/bin/env bash\n" +
+		"trap 'sleep 0.5; echo rolled-back; exit 7' TERM\n" +
+		"echo started\n" +
+		"while true; do sleep 0.1; done\n"
+	if err := os.WriteFile(real, []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	wrapper := filepath.Join(dir, "wrapper.sh")
+	if err := os.WriteFile(wrapper, []byte(transcriptWrapperScript(real, out)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", wrapper)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ { // the installer is up once it has printed
+		if b, _ := os.ReadFile(out); strings.Contains(string(b), "started") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err := cmd.Wait()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 7 {
+		t.Fatalf("the wrapper exited with %v, want the installer's 7 after its own wind-down", err)
+	}
+	tr, err := readTranscript(out)
+	if err != nil || !strings.Contains(tr.Stdout, "rolled-back") || tr.Status != "7" {
+		t.Fatalf("transcript %+v, %v: want the wind-down line and status 7", tr, err)
+	}
+}
+
 // A second run appends: the plan run and the apply run share one transcript,
 // and the status is the last run's.
 func TestTranscriptWrapper_AppendsEachRun(t *testing.T) {
@@ -269,8 +317,8 @@ func TestBackupFileProblem(t *testing.T) {
 
 func TestLeftoverUpdateState(t *testing.T) {
 	dir := t.TempDir()
-	if got := leftoverUpdateState(dir); len(got) != 0 {
-		t.Fatalf("an empty folder has leftovers: %v", got)
+	if got, err := leftoverUpdateState(dir); err != nil || len(got) != 0 {
+		t.Fatalf("an empty folder has leftovers %v or an error %v", got, err)
 	}
 	stamp := filepath.Join(dir, "orbit-install-backups", "20261221-100000")
 	if err := os.MkdirAll(filepath.Join(stamp, "files"), 0o700); err != nil {
@@ -280,7 +328,7 @@ func TestLeftoverUpdateState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stamp, "update-record.stopped"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := leftoverUpdateState(dir); len(got) != 0 {
+	if got, err := leftoverUpdateState(dir); err != nil || len(got) != 0 {
 		t.Fatalf("update-record.stopped is not the record: %v", got)
 	}
 	record := filepath.Join(stamp, "update-record")
@@ -291,8 +339,64 @@ func TestLeftoverUpdateState(t *testing.T) {
 	if err := os.Mkdir(guard, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := leftoverUpdateState(dir); !reflect.DeepEqual(got, []string{guard, record}) {
+	if got, err := leftoverUpdateState(dir); err != nil || !reflect.DeepEqual(got, []string{guard, record}) {
 		t.Fatalf("leftovers = %v, want the guard and the record", got)
+	}
+}
+
+func TestLeftoverUpdateState_UnreadableFolderIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "orbit-install-backups")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if got, err := leftoverUpdateState(dir); err == nil {
+		t.Fatalf("an unreadable backups folder passed as %v with no error", got)
+	}
+}
+
+func TestReadTranscriptWithin(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "t")
+	if err := os.WriteFile(out, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readTranscriptWithin(out, 300*time.Millisecond); err == nil {
+		t.Fatal("a transcript with no status was read")
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		_ = os.WriteFile(out+".status", []byte("1\n"), 0o600)
+	}()
+	tr, err := readTranscriptWithin(out, 5*time.Second)
+	if err != nil || tr.Status != "1" {
+		t.Fatalf("a status written late was not waited for: %+v, %v", tr, err)
+	}
+}
+
+func TestOnImage_MatchesRepoDigestsAndNeverTheOtherImage(t *testing.T) {
+	const newD, oldD = "sha256:" + "aa", "sha256:" + "bb"
+	cs := []appContainer{
+		{ID: "1", Image: "ghcr.io/x/orbit@" + newD},
+		{ID: "2", Image: "ghcr.io/x/orbit:v1", RepoDigests: []string{"ghcr.io/x/orbit@" + newD}},
+		{ID: "3", Image: "sha256:feed", RepoDigests: []string{"ghcr.io/x/orbit@" + oldD}},
+		{ID: "4", Image: "ghcr.io/x/orbit:v0"},
+	}
+	var ids []string
+	for _, c := range onImage(cs, newD) {
+		ids = append(ids, c.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"1", "2"}) {
+		t.Errorf("new image matched %v, want 1 and 2", ids)
+	}
+	if got := onImage(cs, oldD); len(got) != 1 || got[0].ID != "3" {
+		t.Errorf("old image matched %v, want 3 only", got)
 	}
 }
 

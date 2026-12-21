@@ -87,7 +87,7 @@ func installerWrapper(t *testing.T) (script, transcript string) {
 // installerEvidence reads what the wrapper kept and logs it where CI keeps it.
 func installerEvidence(t *testing.T, transcript string) updateEvidence {
 	t.Helper()
-	tr, err := readTranscript(transcript)
+	tr, err := readTranscriptWithin(transcript, 30*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,30 +106,52 @@ func composeAppContainers(ctx context.Context, project string) ([]appContainer, 
 	if err != nil {
 		return nil, fmt.Errorf("docker ps: %w", err)
 	}
-	return parseAppContainers(string(out)), nil
+	cs := parseAppContainers(string(out))
+	for i := range cs {
+		// The image's repo digests name the release however docker ps spells
+		// the image. A failed inspect leaves them empty; the docker ps text
+		// still matches on its own.
+		id, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.Image}}", cs[i].ID).Output()
+		if err != nil || strings.TrimSpace(string(id)) == "" {
+			continue
+		}
+		rds, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", `{{join .RepoDigests "\n"}}`, strings.TrimSpace(string(id))).Output()
+		if err == nil {
+			cs[i].RepoDigests = strings.Fields(string(rds))
+		}
+	}
+	return cs, nil
 }
 
 // assertRunningImage checks which release's app is running in project: the
 // image with digest want, and none from the image with digest not.
-func assertRunningImage(t *testing.T, project, want, not string) {
+func assertRunningImage(t *testing.T, project, want, not string) bool {
 	t.Helper()
 	cs, err := composeAppContainers(context.Background(), project)
 	if err != nil {
 		t.Errorf("list the running app containers: %v", err)
-		return
+		return false
 	}
+	ok := true
 	if len(onImage(cs, want)) == 0 {
+		ok = false
 		t.Errorf("no running orbit-app container is on image %s (running: %v)", want, cs)
 	}
 	if got := onImage(cs, not); len(got) != 0 {
+		ok = false
 		t.Errorf("an orbit-app container is still running image %s: %v", not, got)
 	}
+	return ok
 }
 
 // assertNoLeftovers checks the update left no record or guard behind.
 func assertNoLeftovers(t *testing.T, dir string) {
 	t.Helper()
-	for _, left := range leftoverUpdateState(dir) {
+	left, err := leftoverUpdateState(dir)
+	if err != nil {
+		t.Errorf("%v", err)
+	}
+	for _, left := range left {
 		t.Errorf("the update left %s behind; only a rollback that could not finish does", left)
 	}
 }
@@ -164,6 +186,7 @@ type appKiller struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	killed []string
+	seen   string // the last orbit-app containers listed that were not the new image's
 }
 
 func killNewApp(t *testing.T, project, newDigest string) *appKiller {
@@ -190,6 +213,14 @@ func killNewApp(t *testing.T, project, newDigest string) *appKiller {
 	}()
 	t.Cleanup(func() { k.finish() })
 	return k
+}
+
+// lastSeen is what the injector last saw running, when none of it matched the
+// new image (for the failure message of a kill that never happened).
+func (k *appKiller) lastSeen() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.seen
 }
 
 // finish stops the fault and returns each kill it made.

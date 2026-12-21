@@ -267,7 +267,7 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		}
 	}
 	var rolledBackBackup string // the backup the forced-unhealthy update kept
-	rollbackBroke := false      // the rollback step left the deployment unusable
+	rollbackBroke := false      // the rollback step left the install unfit to update: wrong image, unhealthy or data changed
 
 	// The forced-unhealthy update (#377): the update runs, the new version is
 	// killed as it starts, the installer's own health gate fails it and rolls
@@ -291,11 +291,6 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		before := snapshot()
 		script, transcript := installerWrapper(t)
 		killer := killNewApp(t, project, newDigest)
-		defer func() {
-			if t.Failed() {
-				rollbackBroke = true
-			}
-		}()
 
 		session := startLiveEnv(t, binPath, dir, "ORBIT_LAUNCHER_INSTALL_SCRIPT_PATH="+script)
 		fqdn := strings.TrimPrefix(appURL, "https://")
@@ -313,7 +308,7 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		}
 		kills := killer.finish()
 		if len(kills) == 0 {
-			t.Fatalf("the injector never found the new version's orbit-app container to kill, so nothing was forced unhealthy and this leg proves nothing. Screen:\n%s", screen)
+			t.Fatalf("the injector never found the new version's orbit-app container to kill, so nothing was forced unhealthy and this leg proves nothing. docker ps last showed %s. Screen:\n%s", killer.lastSeen(), screen)
 		}
 		t.Logf("forced unhealthy: killed %d new-version container(s): %v", len(kills), kills)
 
@@ -327,7 +322,11 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		} else {
 			backupVerifies(t, dir, project, ev.BackupPath)
 		}
-		assertRunningImage(t, project, oldDigest, newDigest)
+		// Only these three decide whether the install is fit to update: a
+		// wording or evidence mismatch above must not hide the update leg.
+		if !assertRunningImage(t, project, oldDigest, newDigest) {
+			rollbackBroke = true
+		}
 		if got := deployedImage(t, dir); got != oldRef {
 			t.Errorf("after the rollback the deployment records ORBIT_IMAGE=%q, want the earlier release's %q", got, oldRef)
 		}
@@ -335,9 +334,12 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 			t.Errorf("after the rollback the previous files are not back: %s", lost)
 		}
 		assertNoLeftovers(t, dir)
-		checkRunningApp(t, dir, project, oldVersion, "the rollback")
+		if !checkRunningApp(t, dir, project, oldVersion, "the rollback") {
+			rollbackBroke = true
+		}
 		for _, problem := range sentinelChanges(sentinels, readUpdateSentinels(t, dir)) {
 			t.Error(problem)
+			rollbackBroke = true
 		}
 	})
 
@@ -702,12 +704,15 @@ func checkUpdatedApp(t *testing.T, dir, project, wantVersion string) {
 // checkRunningApp is checkUpdatedApp for any point of the leg: after is what
 // just happened ("the update", "the rollback"), wantVersion the release that
 // should be running then.
-func checkRunningApp(t *testing.T, dir, project, wantVersion, after string) {
+func checkRunningApp(t *testing.T, dir, project, wantVersion, after string) (ok bool) {
 	t.Helper()
+	ok = true
 	if got, err := composeExecIn(dir, project, "", "orbit-app", "printenv", "ORBIT_VERSION"); err != nil {
 		t.Errorf("read the version the app reports after %s: %v", after, err)
+		ok = false
 	} else if got != wantVersion {
 		t.Errorf("after %s the app reports version %q, want %s", after, got, wantVersion)
+		ok = false
 	}
 	// The app has just been restarted onto the new image, so give readiness
 	// a short while to settle rather than judge its first answer.
@@ -735,5 +740,7 @@ func checkRunningApp(t *testing.T, dir, project, wantVersion, after string) {
 	}
 	if status != "ready" {
 		t.Errorf("after %s /api/health reports %q, want ready (last error: %v)", after, status, lastErr)
+		ok = false
 	}
+	return ok
 }
