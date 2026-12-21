@@ -59,6 +59,7 @@ func TestLive_UpdateExistingDeployment(t *testing.T) {
 		"Contacting the engine", "ORBIT · Update", "How will people sign in?", "OIDC client secret", "Update stopped")); err != nil {
 		t.Fatalf("expected the mission console: %v", err)
 	}
+	confirmUpdate(t, session) // the plan run, then "Start the update?" (#375)
 	acceptMenusUntil(t, session, "Get into Orbit")
 
 	if got := digestOf(deployedImage(t, in.Dir)); got != in.NewDigest {
