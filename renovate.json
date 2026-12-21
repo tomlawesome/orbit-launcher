@@ -3,7 +3,7 @@
   "extends": ["config:recommended"],
   "description": [
     "Renovate for the GitLab lane on gitlab.tomlawson.io (ai/orbit-launcher), taking over from the retired .github/dependabot.yml (#140 step 4). Same cadence and the same grouping the Dependabot file had, so nothing about what gets watched changes with the host.",
-    "GitHub Actions is watched from here too, matching the actions entry the retired .github/dependabot.yml carried (including the image in a workflow's `container:` key), plus the .gitlab-ci.yml job images and the pipeline's own digest pins, which Dependabot never watched because .gitlab-ci.yml did not exist when it was written.",
+    "GitHub Actions is watched from here too, matching the actions entry the retired .github/dependabot.yml carried (including the image in a workflow's `container:` key, except the Playwright image, which the MCR manager reads, #360), plus the .gitlab-ci.yml job images and the pipeline's own digest pins, which Dependabot never watched because .gitlab-ci.yml did not exist when it was written.",
     "This file is read two ways: as the repository config Renovate finds on the repository's default branch, and as the global config the renovate job in .gitlab-ci.yml points RENOVATE_CONFIG_FILE at. On GitLab the default branch is `dev`, which carries this file, and the daily renovate job runs on `dev` too, so both readings resolve to this same copy and the repository one merges over the global one -- see the job's comment.",
     "The dependency dashboard is off (owner, 2026-09-10). It is a bot-written issue with no acceptance criteria that never reaches a done state, so it cannot sit in a milestone that reports as finished, and it is stale between runs. Turning it off changes nothing about what Renovate watches or raises: the merge requests still arrive. ai/orbit turned it off on 2026-09-08 and ai/mikroview on 2026-09-10, for the same reason; this matches them.",
     "npm is enabled only for test/visual/package.json's @playwright/test (#179): that is the only package.json in the repo, so this does not widen what gets watched beyond it. ignorePaths is config:recommended's list minus `**/test/**`, which hid that file from Renovate altogether (found by a dry-run rehearsal, 2026-10-05). Before this, Renovate could move PLAYWRIGHT_IMAGE without ever touching the lockfile, which is what #161 found broken; test/supplychain/pins_test.go now also checks the two agree.",
@@ -32,9 +32,29 @@
   "osvVulnerabilityAlerts": true,
   "enabledManagers": ["gomod", "github-actions", "gitlabci", "custom.regex", "npm"],
   "postUpdateOptions": ["gomodTidy"],
+  "customDatasources": {
+    "mcr": {
+      "description": "MCR's catalog API, for the Playwright image (#360). MCR's registry gives no release dates, so minimumReleaseAge held every update of the image through the docker datasource; the catalog lists each tag's createdDate and digest. Only -noble tags are offered: the pins use Ubuntu noble, and the catalog's 18,000-odd tags make any heavier filter take minutes.",
+      "defaultRegistryUrlTemplate": "https://mcr.microsoft.com/api/v1/catalog/{{replace 'mcr.microsoft.com/' '' packageName}}/tags?reg=mar",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": $[$contains(name, \"-noble\")].{\"version\": name, \"releaseTimestamp\": createdDate, \"digest\": digest}}"
+      ]
+    }
+  },
   "customManagers": [
     {
-      "description": "The pipeline pins its job images in the top-level variables block -- GO_IMAGE, PLAYWRIGHT_IMAGE, UBUNTU_IMAGE -- and the jobs reference them as $GO_IMAGE, $PLAYWRIGHT_IMAGE and $UBUNTU_IMAGE. The gitlabci manager reads image: and services: keys, so it sees the variable references and never the pins themselves. This reads the pins directly.",
+      "description": "The Playwright image's two pins, PLAYWRIGHT_IMAGE here and the visual job's container in GitHub's workflow, read through the MCR catalog above so they carry a release date (#360). The docker lookups of the same pins are turned off in packageRules.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.gitlab-ci\\.yml$/", "/^\\.github/workflows/visual-regression\\.yml$/"],
+      "matchStrings": [
+        "(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "custom.mcr",
+      "versioningTemplate": "docker"
+    },
+    {
+      "description": "The pipeline pins its job images in the top-level variables block -- GO_IMAGE, PLAYWRIGHT_IMAGE, UBUNTU_IMAGE -- and the jobs reference them as $GO_IMAGE, $PLAYWRIGHT_IMAGE and $UBUNTU_IMAGE. The gitlabci manager reads image: and services: keys, so it sees the variable references and never the pins themselves. This reads the pins directly; PLAYWRIGHT_IMAGE's docker lookup is then switched off in favour of the MCR manager (#360).",
       "customType": "regex",
       "managerFilePatterns": ["/^\\.gitlab-ci\\.yml$/"],
       "matchStrings": [
@@ -98,7 +118,7 @@
       "groupName": "github-actions minor and patch"
     },
     {
-      "description": "The pipeline's own images -- GO_IMAGE, PLAYWRIGHT_IMAGE and UBUNTU_IMAGE from the custom manager above, and anything the gitlabci manager finds in a literal image: key (the renovate job's own image below). Dependabot never watched any of this -- .gitlab-ci.yml did not exist when it was written -- so this is new cover rather than a like-for-like replacement.",
+      "description": "The pipeline's own images -- GO_IMAGE and UBUNTU_IMAGE from the custom manager above (PLAYWRIGHT_IMAGE goes through the MCR manager, #360), and anything the gitlabci manager finds in a literal image: key (the renovate job's own image below). Dependabot never watched any of this -- .gitlab-ci.yml did not exist when it was written -- so this is new cover rather than a like-for-like replacement.",
       "matchManagers": ["gitlabci", "custom.regex"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "groupName": "gitlab-ci image minor and patch"
@@ -111,7 +131,7 @@
       "groupName": "ci tools"
     },
     {
-      "description": "PLAYWRIGHT_IMAGE and @playwright/test must move together or the gate breaks the way #161 found it: the image is chosen so no browser download happens in the `visual` job, which only holds while the image and the lockfile name the same Playwright release. test/supplychain/pins_test.go (#179) now checks the two agree; this makes Renovate propose them as one merge request instead of two. rangeStrategy bump makes it rewrite package.json's caret range too: with the default, a range that already allows the new release gets only a lockfile update, which split them on !281 (#360). github-actions is listed because GitHub's visual job types the same image into its `container:` key, and test/supplychain fails unless both copies move in the one merge request. Listed after the image group and the github-actions group above so this grouping wins for these packages.",
+      "description": "PLAYWRIGHT_IMAGE and @playwright/test must move together or the gate breaks the way #161 found it: the image is chosen so no browser download happens in the `visual` job, which only holds while the image and the lockfile name the same Playwright release. test/supplychain/pins_test.go (#179) now checks the two agree; this makes Renovate propose them as one merge request instead of two. rangeStrategy bump makes it rewrite package.json's caret range too: with the default, a range that already allows the new release gets only a lockfile update, which split them on !281 (#360). Both copies of the image (PLAYWRIGHT_IMAGE and GitHub's visual job's `container:` key) come through custom.regex, the MCR manager (#360), and test/supplychain fails unless they move in the one merge request; github-actions stays listed from before #360 and does no harm. Listed after the image group and the github-actions group above so this grouping wins for these packages.",
       "matchManagers": ["custom.regex", "npm", "github-actions"],
       "matchPackageNames": ["mcr.microsoft.com/playwright", "@playwright/test"],
       "groupName": "playwright",
@@ -121,6 +141,12 @@
       "description": "No digest-only updates for the Playwright image (#347). Each pin of it would otherwise get two upgrades in the playwright branch, a version update and a digest refresh of the current tag; Renovate logs an upgrade collision and the image stayed behind while @playwright/test moved (!281). A version update brings its own digest. The cost: a rebuilt image under the same tag is not picked up, so the image moves only with a Playwright version, which is how the lockstep rule wants it.",
       "matchPackageNames": ["mcr.microsoft.com/playwright"],
       "matchUpdateTypes": ["digest"],
+      "enabled": false
+    },
+    {
+      "description": "The Playwright image is looked up through custom.mcr only (#360). The docker datasource also finds both pins, through the _IMAGE manager above and GitHub's container key, but has no release dates, so its updates would sit held by minimumReleaseAge beside the dated ones. Restricted to docker so the custom.mcr lookups stay on; after every rule that could re-enable the package.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mcr.microsoft.com/playwright"],
       "enabled": false
     },
     {
