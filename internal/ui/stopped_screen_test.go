@@ -55,6 +55,9 @@ const (
 	stopUpdateNotChanged = "The update did not finish. Orbit's services were not changed."
 	stopUpdateChanged    = "The update did not finish. Orbit's services were changed and may not all be running."
 	stopUpdateCannot     = "The update can't go ahead; nothing was changed."
+	// v0.3.11 (design 2026-12-21, section 2): rollback events seen, no
+	// rollback line, action=retry: nothing is claimed about the services.
+	stopUpdateRollbackUnsaid = "The update did not finish. The installer began putting the previous version back and did not say how that ended."
 )
 
 // The next-step lines, verbatim.
@@ -373,7 +376,7 @@ func stopCases() []stopCase {
 		{
 			name:     "update retry",
 			build:    updateCase([]string{"notes.txt"}, []any{hostDone, rollbackRunning, rollbackDone, imageRetry, exit1("Orbit installer: Could not pull the image.")}),
-			sentence: stopUpdateNotChanged, stage: stageAfter(hostDone, imageRetry),
+			sentence: stopUpdateRollbackUnsaid, stage: stageAfter(hostDone, imageRetry),
 			absent: []string{"undone", "in the folder", "Install again"},
 			rows:   rowsUpdate, caret: "Update again", last: imageRetry.Event,
 		},

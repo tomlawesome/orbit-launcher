@@ -330,7 +330,7 @@ func TestParseUpdateRollback_EveryEnumValue(t *testing.T) {
 	}{
 		{"result", "complete", []string{"complete", "incomplete"}},
 		{"files", "restored", []string{"restored", "kept"}},
-		{"containers", "previous", []string{"previous", "stopped"}},
+		{"containers", "previous", []string{"previous", "stopped", "unknown"}}, // unknown: Orbit v0.3.11 (#378)
 		{"data", "restored", []string{"restored", "unchanged", "interrupted"}},
 	} {
 		for _, v := range tc.values {

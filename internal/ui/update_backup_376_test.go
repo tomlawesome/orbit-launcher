@@ -63,8 +63,8 @@ func TestUpdateBackup376_TheThreeBackupEventsReadAsTheIssueNamesThem(t *testing.
 	if s := ansi.Strip(c.view(80, 26)); !strings.Contains(s, "backup checking room") {
 		t.Errorf("no `backup checking room` entry:\n%s", s)
 	}
-	if got := c.stageWord(); got != "Backing up" {
-		t.Errorf("stage word while checking room = %q, want Backing up", got)
+	if got := c.stageWord(); got != "Checking room for the backup" {
+		t.Errorf("stage word while checking room = %q, want Checking room for the backup (v0.3.11 design, section 7)", got)
 	}
 	c = c.observeEvent(backupTaking.Event)
 	s := ansi.Strip(c.view(80, 26))
@@ -104,8 +104,12 @@ func TestUpdateBackup376_AFailedBackupReadsWithItsReason(t *testing.T) {
 		if s := ansi.Strip(c.view(80, 26)); !strings.Contains(s, "✗ backup failed — "+reason) {
 			t.Errorf("reason %s: no `✗ backup failed — %s` entry:\n%s", reason, reason, s)
 		}
-		if got := c.progressWord(); got != "Backing up" {
-			t.Errorf("reason %s: the stopped screen's stage word is %q, want Backing up", reason, got)
+		want := "Backing up"
+		if reason == "backup-space" {
+			want = "Checking room for the backup" // nothing is backed up while the installer measures
+		}
+		if got := c.progressWord(); got != want {
+			t.Errorf("reason %s: the stopped screen's stage word is %q, want %s", reason, got, want)
 		}
 	}
 }
@@ -271,7 +275,7 @@ func TestUpdateBackup376_BackupFailureStopsBeforeWritingWithTheInstallersWords(t
 	const why = "Orbit installer: Not enough room for the backup: about 1.2 GB is needed in /srv/orbit/backups and 0.8 GB is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again."
 	_, s := updateStopped376(t, 80, 26, true,
 		hostDone, backupChecking, ev("backup", "backup", "failed", "backup-space", "retry"), exit1(why))
-	for _, want := range []string{stopUpdateNotChanged, "stage: Backing up", "Not enough room for the backup"} {
+	for _, want := range []string{stopUpdateNotChanged, "stage: Checking room for the backup", "Not enough room for the backup"} {
 		if !strings.Contains(flat(s), want) {
 			t.Errorf("the stopped screen lacks %q:\n%s", want, s)
 		}

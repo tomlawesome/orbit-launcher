@@ -431,7 +431,7 @@ func c9OtherScreensAt(t *testing.T, out map[string]string, w int) {
 	out["enginerun_stopped_notready_"+tag] = install(hostDone, appRepair, exit1("Orbit installer: The web service did not become ready in time."))
 	out["enginerun_stopped_died_"+tag] = install(hostDone, composeRunning, exit1("Killed"))
 	out["enginerun_stopped_saidnothing_"+tag] = install(engine.RawLineMsg{Text: "Pulling ghcr.io/tomlawesome/orbit:latest"}, exit1("Orbit installer: something went wrong."))
-	out["enginerun_stopped_update_retry_"+tag] = update(hostDone, rollbackRunning, rollbackDone, imageRetry, exit1("Orbit installer: Could not pull the image."))
+	out["enginerun_stopped_update_retry_"+tag] = update(hostDone, imageRetry, exit1("Orbit installer: Could not pull the image."))
 	out["enginerun_stopped_update_repair_"+tag] = update(hostDone, appRepair, exit1("Orbit installer: The web service did not become ready in time."))
 	out["enginerun_stopped_update_abort_"+tag] = update(hostAborted, exit1("Orbit installer: Update requires a recognized existing Orbit deployment."))
 	out["enginerun_stopped_update_nothing_"+tag] = update(exit1("Orbit installer: something went wrong."))

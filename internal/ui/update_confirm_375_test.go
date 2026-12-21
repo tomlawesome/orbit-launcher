@@ -270,7 +270,7 @@ func TestUpdateConfirm375_PlanScreenHoldsExactlyTheFactRows(t *testing.T) {
 		"Folder      /srv/orbit",
 		"Installed   v0.3.9  (build sha256:ab12)",
 		"Update to   v0.3.11  (build sha256:cd34)",
-		"Backup to   /srv/orbit/backups  (needs about 1.3 GB; 52 GB free)",
+		"Backup to   /srv/orbit/backups  (needs about 1.2 GB; 48.0 GB free)",
 		"Start the update?",
 	} {
 		if rowIndex375(rowsOf(s), want) < 0 {
@@ -434,8 +434,8 @@ func TestUpdateConfirm375_UnknownFiguresAreNeverShownAsWordsOrZeros(t *testing.T
 		paren           string
 	}{
 		{"all unknown", plan375("needs=1288490188", "needs=unknown", "free=51539607552", "free=unknown", "rollback-room=yes", "rollback-room=unknown"), "Backup to   /srv/orbit/backups", ""},
-		{"free unknown", plan375("free=51539607552", "free=unknown"), "Backup to   /srv/orbit/backups  (needs about 1.3 GB)", "(needs about 1.3 GB)"},
-		{"needs unknown", plan375("needs=1288490188", "needs=unknown"), "Backup to   /srv/orbit/backups  (52 GB free)", "(52 GB free)"},
+		{"free unknown", plan375("free=51539607552", "free=unknown"), "Backup to   /srv/orbit/backups  (needs about 1.2 GB)", "(needs about 1.2 GB)"},
+		{"needs unknown", plan375("needs=1288490188", "needs=unknown"), "Backup to   /srv/orbit/backups  (48.0 GB free)", "(48.0 GB free)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := planScreen375(t, 80, 26, c.line, opts375{})
@@ -612,7 +612,7 @@ func TestUpdateConfirm375_At50TheDetailMovesToItsOwnRow(t *testing.T) {
 	for _, c := range []struct{ label, detail string }{
 		{"Installed ", "(build sha256:ab12cd34ef56…)"},
 		{"Update to ", "(build sha256:cd34ef567890…)"},
-		{"Backup to ", "(needs about 1.3 GB; 52 GB free)"},
+		{"Backup to ", "(needs about 1.2 GB; 48.0 GB free)"},
 	} {
 		i := rowIndex375(rows, c.label)
 		if i < 0 || i+1 >= len(rows) {
@@ -884,7 +884,7 @@ func resumeLine375(backup string, extra ...string) string {
 	return plan375("resume=no", "resume=yes", "needs=1288490188", "needs=0") + " backup=" + backup + strings.Join(append([]string{""}, extra...), " ")
 }
 
-const resumeParagraph375 = "An earlier update to v0.3.11 was interrupted. This carries on from where it stopped. No new backup is taken: the one above was taken and checked before that update changed anything. If the new version is not healthy within five minutes, the update puts the old version back, with your settings and data as they were when that backup was taken."
+const resumeParagraph375 = "An earlier update to v0.3.11 was interrupted. This carries on from where it stopped. No new backup is taken: the one above was taken and checked before that update changed anything. If this run fails or is stopped, that backup is not restored: anything Orbit stored after 27 November 2026, 10:15 would be lost. The next screen says how to go on."
 
 func TestUpdateConfirm375_ResumeFormAt80(t *testing.T) {
 	s := planScreen375(t, 80, 30, resumeLine375(resumeBackup375), opts375{})
@@ -908,7 +908,7 @@ func TestUpdateConfirm375_ResumeFormAt80(t *testing.T) {
 		t.Errorf("the resume paragraph is not on screen:\n%s", s)
 	}
 	first := rowIndex375(rows, "An earlier update to v0.3.11 was interrupted.")
-	last := rowIndex375(rows, "when that backup was taken.")
+	last := rowIndex375(rows, "how to go on.")
 	if first < 0 || last-first+1 != 5 {
 		t.Errorf("the resume paragraph is %d rows at 80, want 5:\n%s", last-first+1, s)
 	}
