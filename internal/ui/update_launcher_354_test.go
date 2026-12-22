@@ -6,20 +6,18 @@ package ui
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
-	"github.com/tomlawesome/orbit-launcher/internal/release"
+	"github.com/tomlawesome/orbit-launcher/internal/engine"
 )
 
 const launcherLine354 = "to update the launcher, copy and run"
@@ -54,17 +52,18 @@ func direct354(t *testing.T, m UpdateModel, width int, notice bool, buf *bytes.B
 	return m
 }
 
-func release354(t *testing.T, installed string, target release.Target, width int, notice bool, buf *bytes.Buffer, called *bool) tea.Model {
+// current354 is the already-current dead end: the plan run has answered
+// with the installed release as the target (#375).
+func current354(t *testing.T, width int, notice bool, buf *bytes.Buffer, called *bool) tea.Model {
 	t.Helper()
-	m, _ := newTestUpdateModel(versionedDeployment(installed), refusingSeams(called))
-	m.lookupTarget = func(context.Context) (release.Target, error) { return target, nil }
+	m, _ := newTestUpdateModel(versionedDeployment("v0.3.6"), refusingSeams(called))
 	if notice {
 		m = m.withLauncherUpdate("v9.9.9")
 	}
 	m.clipboard = buf
+	m.run.plan = engine.UpdatePlan{Folder: "/opt/orbit", From: "v0.3.6", To: "v0.3.6"}
+	m = m.showPlan()
 	u, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 26})
-	u, _ = u.Update(installedAtMsg{at: time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC)})
-	u, _ = u.Update(targetMsg{target: target, err: nil})
 	return u
 }
 
@@ -124,11 +123,7 @@ func scenarios354() []scenario354 {
 			}},
 		{name: "release current", direct: true, rows: []string{"Copy command", "Menu"}, after: "nothing has been",
 			build: func(t *testing.T, w int, n bool, buf *bytes.Buffer, called *bool) tea.Model {
-				return release354(t, "v0.3.6", currentTarget, w, n, buf, called)
-			}},
-		{name: "release newer", direct: true, rows: []string{"Copy command", "Menu"}, after: "nothing has been",
-			build: func(t *testing.T, w int, n bool, buf *bytes.Buffer, called *bool) tea.Model {
-				return release354(t, "v0.3.7", release.Target{Version: "v0.3.6", Pin: true}, w, n, buf, called)
+				return current354(t, w, n, buf, called)
 			}},
 	}
 }
@@ -372,7 +367,9 @@ func TestUpdateLauncher354_CopyCommandCopiesAgainAfterTheFirstCopy(t *testing.T)
 	}
 	cases = append(cases, scenario354{name: "confirm screen, direct", direct: true,
 		build: func(t *testing.T, w int, n bool, buf *bytes.Buffer, called *bool) tea.Model {
-			m, _ := newTestUpdateModel(testDeployment(), refusingSeams(called))
+			// The confirmation, once the plan run has answered (#375).
+			m, s := newTestUpdateModel(testDeployment(), engineRunSeams{prepareEngine: planFirst(refusingSeams(called).prepareEngine)})
+			m = toConfirmation(t, m, s)
 			return direct354(t, m, w, n, buf)
 		}})
 	for _, sc := range cases {

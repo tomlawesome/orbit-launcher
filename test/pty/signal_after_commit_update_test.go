@@ -77,7 +77,7 @@ func startedUpdate(t *testing.T, script string, waitFor string) (*vtConsole, *ex
 	cmd := exec.Command(launcher.BuildBinary(t))
 	cmd.Dir = existingDeployment(t)
 	cmd.Env = append(launcher.HermeticEnv(launcher.Animation),
-		"ORBIT_LAUNCHER_INSTALL_SCRIPT_URL="+launcher.ServeScript(t, script),
+		"ORBIT_LAUNCHER_INSTALL_SCRIPT_URL="+launcher.ServeScript(t, withPlanRun(script)),
 		"TMPDIR="+t.TempDir())
 	cmd.Stderr = stderr
 	console.start(t, cmd)
@@ -87,10 +87,7 @@ func startedUpdate(t *testing.T, script string, waitFor string) (*vtConsole, *ex
 		t.Fatalf("Update was not preselected for the deployment: %v", err)
 	}
 	console.send("\r")
-	if err := console.expectString("Pull the latest Orbit and update this deployment"); err != nil {
-		t.Fatalf("did not reach the Update confirm screen: %v", err)
-	}
-	console.send("\r")
+	confirmUpdate(t, console)
 	if err := console.expectWithin(15*time.Second, vtscreen.ContainsAny(waitFor)); err != nil {
 		t.Fatalf("the update did not get under way (wanted %q on screen): %v\n%s", waitFor, err, vtscreen.Screen(console.term))
 	}

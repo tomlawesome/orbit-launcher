@@ -183,7 +183,10 @@ func sgScreens() []sgScreen {
 		{
 			name: "UpdateConfirm", hasSky: true,
 			build: func(t *testing.T, w, h int) (func() string, func() string, func()) {
-				return sgModel(NewUpdateModel(sgDeployment(), sgLongDir, "v1"), w, h, func(m *UpdateModel) { m.state = updateStateConfirm })
+				return sgModel(NewUpdateModel(sgDeployment(), sgLongDir, "v1"), w, h, func(m *UpdateModel) {
+					m.run.plan = engine.UpdatePlan{Folder: sgLongDir, From: "v0.3.6", To: "v0.3.7", BackupDir: sgLongDir + "/backups"}
+					*m = m.showPlan()
+				})
 			},
 		},
 		{

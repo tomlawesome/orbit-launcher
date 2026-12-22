@@ -52,8 +52,9 @@ type AppModel struct {
 	// returns to the menu) is built exactly like the first one.
 	version     string
 	updateCheck func(context.Context) (string, bool, error)
-	// lookupTarget is the Update confirm's release lookup (#336); nil
-	// asks nothing (see WithTargetLookup).
+	// lookupTarget is Configure's release lookup (#336); nil asks
+	// nothing (see WithTargetLookup). Update reads its release from the
+	// plan run instead (#375).
 	lookupTarget  func(context.Context) (release.Target, error)
 	healthProbe   func(ctx context.Context, healthURL string) deploy.HealthReason
 	detectOnStart bool
@@ -154,7 +155,7 @@ func (m AppModel) WithUpdateCheck(fn func(context.Context) (version string, hasU
 	return m
 }
 
-// WithTargetLookup opts the Update confirm screen into naming the
+// WithTargetLookup opts Configure's confirmation into naming the
 // release it would install, using fn (in production,
 // internal/release.ResolveTarget). Like WithUpdateCheck, no constructor
 // enables it, so tests never touch the network.
@@ -477,6 +478,10 @@ func (m AppModel) watchOutcome(o flowOutcome, cmd tea.Cmd) (tea.Model, tea.Cmd) 
 			// starting; an update fails on them instead.
 			m.success.serviceNotes = m.install.run.ServiceNotes
 		}
+		if m.state == appStateUpdate {
+			// The backup an update took, first in the notes (#376).
+			m.success.serviceNotes = m.update.run.ServiceNotes
+		}
 		if o.MailRetired {
 			m.success.serviceNotes = append(m.success.serviceNotes, mailRetiredNote)
 		}
@@ -612,8 +617,6 @@ func (m AppModel) updateSplash(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.update.detectErr = err
 		m.update.seams = m.flowSeams
 		m.update.send = m.flowSend
-		m.update.lookupInstalledAt = m.flowInstalledAt
-		m.update.lookupTarget = m.lookupTarget
 		if otherFolder && deployment != nil {
 			m.update = m.update.refuseOtherFolder(mismatch)
 		}

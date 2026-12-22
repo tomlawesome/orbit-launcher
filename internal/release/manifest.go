@@ -158,6 +158,19 @@ var ErrUnresolvable = errors.New("the release channel names no release to read")
 // no manifest (a 404).
 var errNotPublished = errors.New("release manifest: not published")
 
+// followsLatest says a channel value is install.sh's latest release: unset,
+// empty or "latest".
+func followsLatest(channel string) bool { return channel == "" || channel == "latest" }
+
+// PinsApply says an apply run must be pinned to the release its plan named
+// (ORBIT_CHANNEL=<release>): install.sh then reads the latest release's
+// manifest, which is the one case a pin is needed (ResolveTarget's Pin).
+// With a manifest file or a channel of its own the run is left as the
+// environment has it. It reads no network.
+func PinsApply(getenv func(string) string) bool {
+	return getenv(releaseManifestEnv) == "" && followsLatest(getenv(channelEnv))
+}
+
 // Target is the Orbit release an update would install. Pin is true when
 // the engine run must be pinned to Version (ORBIT_CHANNEL=Version) for
 // install.sh to install exactly that release; it is false when
@@ -193,7 +206,7 @@ func ResolveTarget(ctx context.Context) (Target, error) {
 	var url string
 	pin := false
 	switch channel := os.Getenv(channelEnv); {
-	case channel == "" || channel == "latest":
+	case followsLatest(channel):
 		url, pin = base+"/releases/latest/download/"+manifestAsset, true
 	case versionPattern.MatchString(channel):
 		url = base + "/releases/download/" + channel + "/" + manifestAsset

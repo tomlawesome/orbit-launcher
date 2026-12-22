@@ -17,9 +17,9 @@ func TestUpdate_TitleIsPlainWhenThereIsNoAddress(t *testing.T) {
 	title := func(d *deploy.Deployment) string {
 		m := NewUpdateModel(d, "/opt/orbit", "v9.9.9")
 		updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 26})
-		updated, _ = updated.Update(key(tea.KeyEnter)) // Update Orbit
-		if got := updated.(UpdateModel); got.state != updateStateRunning {
-			t.Fatalf("state = %v, want updateStateRunning", got.state)
+		updated, _ = updated.Update(startPlanMsg{}) // the plan run Init starts (#375)
+		if got := updated.(UpdateModel); got.state != updateStatePlanning || !got.started {
+			t.Fatalf("state = %v, want the plan run started", got.state)
 		}
 		for _, row := range strings.Split(screen(updated), "\n") {
 			if strings.Contains(row, "Update") {

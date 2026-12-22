@@ -306,7 +306,9 @@ func snapshot(t *testing.T, dir string) string {
 	return strings.Join(out, "\n")
 }
 
-func TestGoneFolder_CarryOnInUpdateLandsOnConfirmAndLooksUpTheDate(t *testing.T) {
+// Carrying on runs the plan again and lands on the confirmation, which
+// names no install date since #375.
+func TestGoneFolder_CarryOnInUpdateLandsOnTheConfirmation(t *testing.T) {
 	m, dir, c := goneApp(t, false)
 	m = openFlow(t, m, "Update")
 	before, asked := snapshot(t, dir), c.asked.Load()
@@ -317,8 +319,8 @@ func TestGoneFolder_CarryOnInUpdateLandsOnConfirmAndLooksUpTheDate(t *testing.T)
 	if m.state != appStateUpdate || !strings.Contains(screen(m), "Update Orbit") || strings.Contains(screen(m), "This Orbit was started from") {
 		t.Fatalf("not on Update's confirmation:\n%s", screen(m))
 	}
-	if n := c.dates.Load(); n != 1 {
-		t.Errorf("the install-date lookup ran %d times, want 1", n)
+	if n := c.dates.Load(); n != 0 {
+		t.Errorf("the install-date lookup ran %d times, want none", n)
 	}
 	if got := snapshot(t, dir); got != before {
 		t.Errorf("the row changed files:\nbefore:\n%s\nafter:\n%s", before, got)

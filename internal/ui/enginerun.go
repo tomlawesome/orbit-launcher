@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -184,7 +185,10 @@ type engineReadyMsg struct {
 	// script is the install.sh the engine was started from, kept for
 	// the run's retry.
 	script []byte
-	err    error
+	// stdin is the apply run's prompt pipe (an update's run that is not
+	// its plan run): install.sh asks over it for settings it is missing.
+	stdin io.WriteCloser
+	err   error
 }
 
 // engineStoppedMsg ends the wait after Ctrl-C: the engine has exited
@@ -256,6 +260,42 @@ type engineRun struct {
 	// start and retry; empty sends none.
 	folderMoved string
 
+	// planOnly makes this an update's plan run (#375, withPlan): install.sh
+	// --update --plan, which changes nothing. Its end is not a success
+	// screen: a plan is resolved from planLines and the exit code, and
+	// planReady tells the UpdateModel to show it. A plan that names
+	// missing settings is held (planHeld) while the guided configuration
+	// collects them, then made ready.
+	planOnly  bool
+	planLines []string
+	planReady bool
+	planHeld  bool
+	// planErr is a plan run that gave no usable plan (no plan line, a
+	// malformed one, a usage error): the stopped screen says the update
+	// can't go ahead, with these words.
+	planErr error
+	// plan is the plan: the plan run's own once resolved, or the one the
+	// apply run was started from (From, To and BackupDir for its
+	// outcomes, #376).
+	plan engine.UpdatePlan
+	// replan makes the stopped screen's Update again ask for a fresh plan
+	// run (replanWanted) instead of rerunning this one: the apply run's,
+	// so the figures are read again and confirmed before a second backup.
+	replan       bool
+	replanWanted bool
+	// backupPath is the apply run's `update backup path=` line;
+	// rollback its `update rollback` line (#376). backingUp and
+	// rollingBack are a backup or rollback under way, which a stop waits
+	// out and never cuts short (held stops, #376); measuring the backup's
+	// room is not a backup, and a stop then ends at once.
+	backupPath  string
+	rollback    *engine.UpdateRollback
+	backingUp   bool
+	rollingBack bool
+	// gating is the health gate after a completed rollback, until the
+	// installer's terminal event or exit: a stop waits it out (#376).
+	gating bool
+
 	state   engineRunState
 	console ConsoleModel
 
@@ -297,6 +337,20 @@ type engineRun struct {
 	// again goes to the failure screen rather than round the same
 	// session for ever; a fresh start from the menu is a new run.
 	retriedAfterConfig bool
+
+	// answers is the answers an update holds for install.sh's machine
+	// prompts (#375): field name to value, filled while the plan run's
+	// missing settings are collected, and read by the apply run, which is
+	// answered from it over stdin. Nothing of it is written to the folder.
+	answers map[string]string
+	// stdin is the apply run's prompt pipe; answering is an apply-run
+	// prompt the held answers do not cover, collected in the console
+	// (runConfigCollect) while the engine waits for its answer.
+	stdin     io.WriteCloser
+	answering bool
+	// pipe is the apply run's prompt exchange while the launcher answers
+	// it from answers, unseen.
+	pipe promptSession
 
 	// collected is the guided configuration kept for the launcher
 	// session (collectedConfig, owned by the InstallModel): every start,
@@ -413,16 +467,16 @@ func (r engineRun) start(width, height int) (engineRun, tea.Cmd) {
 	r.console = newConsole(r.title, r.version, r.now)
 	r.console = r.console.setSize(width, height)
 	prepare := r.prepareEngine
-	targetDir, action, script, profile, scanner, channel, folderMoved := r.targetDir, string(r.action), r.script, r.profile, r.scanner, r.channel, r.folderMoved
+	targetDir, action, script, profile, scanner, channel, folderMoved, plan := r.targetDir, string(r.action), r.script, r.profile, r.scanner, r.channel, r.folderMoved, r.planOnly
 	seed := r.collected.seed()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancelPrepare = cancel
 	return r, func() tea.Msg {
 		if prepare == nil {
 			if script != nil {
-				return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed)
+				return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed, plan)
 			}
-			return prepareEngineAs(ctx, targetDir, action, profile, scanner, channel, folderMoved, seed)
+			return prepareEngineAs(ctx, targetDir, action, profile, scanner, channel, folderMoved, seed, plan)
 		}
 		stream, cleanup, err := prepare(ctx, targetDir, action)
 		return engineReadyMsg{stream: stream, cleanup: cleanup, err: err}
@@ -433,26 +487,27 @@ func (r engineRun) start(width, height int) (engineRun, tea.Cmd) {
 // detached, piped, plain-mode engine run, reporting the configuration tree
 // directory the engine was handed.
 func defaultPrepareEngine(ctx context.Context, targetDir, action string) engineReadyMsg {
-	return prepareEngineAs(ctx, targetDir, action, "", "", "", "", "")
+	return prepareEngineAs(ctx, targetDir, action, "", "", "", "", "", false)
 }
 
 // prepareEngineAs is defaultPrepareEngine for a run that requests a
 // deployment profile (deploy.ProfileEnv; empty requests none), carries the
 // scanner choice (deploy.ScannerEnv; empty sends none), is pinned
 // to channel (deploy.ChannelEnv; empty pins nothing) and hands in the
-// configuration collected at seed (empty hands in none).
-func prepareEngineAs(ctx context.Context, targetDir, action, profile, scanner, channel, folderMoved, seed string) engineReadyMsg {
+// configuration collected at seed (empty hands in none); plan makes it an
+// update's plan run (deploy.WithPlan).
+func prepareEngineAs(ctx context.Context, targetDir, action, profile, scanner, channel, folderMoved, seed string, plan bool) engineReadyMsg {
 	script, err := deploy.FetchInstallScript(ctx)
 	if err != nil {
 		return engineReadyMsg{err: err}
 	}
-	return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed)
+	return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed, plan)
 }
 
 // startEngine stages script and starts it as the engine run, carrying
 // profile, scanner and channel in the environment when there are, and seeding the
 // run's configuration tree from seed when it is set.
-func startEngine(ctx context.Context, script []byte, targetDir, action, profile, scanner, channel, folderMoved, seed string) engineReadyMsg {
+func startEngine(ctx context.Context, script []byte, targetDir, action, profile, scanner, channel, folderMoved, seed string, plan bool) engineReadyMsg {
 	// A cancel that lands after the script arrived must still stop the
 	// engine from starting: once started, only the model can kill it.
 	if err := ctx.Err(); err != nil {
@@ -462,16 +517,32 @@ func startEngine(ctx context.Context, script []byte, targetDir, action, profile,
 	if err != nil {
 		return engineReadyMsg{err: err}
 	}
+	update := deploy.Action(action) == deploy.ActionUpdate
+	if plan {
+		deploy.WithPlan(cmd)
+	}
+	if update {
+		// Both of an update's runs ask in machine prompts (#375): the
+		// plan run lists the missing settings, and the apply run asks
+		// for them over its stdin.
+		deploy.WithMachinePrompts(cmd)
+	}
 	deploy.WithProfile(cmd, profile)
 	deploy.WithScanner(cmd, scanner)
 	deploy.WithChannel(cmd, channel)
 	deploy.WithFolderMoved(cmd, folderMoved)
-	stream, err := engine.Start(cmd)
+	var stream *engine.Stream
+	var stdin io.WriteCloser
+	if update && !plan {
+		stream, stdin, err = engine.StartInteractive(cmd)
+	} else {
+		stream, err = engine.Start(cmd)
+	}
 	if err != nil {
 		cleanup()
 		return engineReadyMsg{err: err}
 	}
-	return engineReadyMsg{stream: stream, configTree: deploy.ConfigTreeDir(cmd), cleanup: cleanup, script: script}
+	return engineReadyMsg{stream: stream, configTree: deploy.ConfigTreeDir(cmd), cleanup: cleanup, script: script, stdin: stdin}
 }
 
 // releaseRunFiles removes what the engine run staged — install.sh and
@@ -491,6 +562,7 @@ func (r *engineRun) releaseRunFiles() {
 		}
 	}
 	r.configTree = ""
+	r.endPrompts()
 }
 
 // readEngineStream starts the one long-lived reader for an engine
@@ -575,7 +647,7 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 			if msg.stream != nil {
 				// The engine started after all: stop it as Ctrl-C stops a
 				// running one, so its EXIT trap can roll back what it began.
-				r.stream, r.cleanup, r.configTree = msg.stream, msg.cleanup, msg.configTree
+				r.stream, r.cleanup, r.configTree, r.stdin = msg.stream, msg.cleanup, msg.configTree, msg.stdin
 				r, stop := r.beginStop()
 				return r, tea.Batch(stop, readEngineStream(r.send, r.stream, engineRunStream))
 			}
@@ -592,6 +664,7 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 		r.stream = msg.stream
 		r.cleanup = msg.cleanup
 		r.configTree = msg.configTree
+		r.stdin = msg.stdin
 		if msg.script != nil {
 			r.script = msg.script
 		}
@@ -630,11 +703,14 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 		if r.state != runStopping {
 			return r, nil
 		}
-		if !msg.forced {
+		if !msg.forced || r.held() {
 			// The installer's exit is not the end of its stream: its
 			// last lines and its DoneMsg are still on the way (bounded
 			// by the command's WaitDelay), and that DoneMsg says
-			// whether the stop undid the run or finished it.
+			// whether the stop undid the run or finished it. A backup or
+			// rollback under way is never cut short (#376): the grace
+			// running out then kills nothing, and the stream still
+			// brings the DoneMsg when install.sh ends.
 			return r, nil
 		}
 		return r.quitNow(true)
@@ -730,10 +806,41 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 	switch m := msg.(type) {
 	case engine.EventMsg:
+		if r.state == runStopping && m.Event.NeedsConfiguration() {
+			// A stop closes the prompt pipe, and an installer that was
+			// asking answers with the configuration refusal: that is the
+			// stop the person asked for, not a refusal to collect for, so
+			// it ends as the same stop with no prompt open does (#375).
+			return r, nil
+		}
 		r.console = r.console.observeEvent(m.Event)
 		r.sawEvent = true
 		if m.Event.Phase == engine.PhaseRollback {
 			r.rollbackSeen = true
+		}
+		switch m.Event.Phase {
+		case engine.PhaseBackup:
+			// The hold starts with the backup itself: measuring the room
+			// (reason=backup-space) takes nothing and a stop ends it at once.
+			// A late non-terminal measuring event leaves a hold already
+			// begun alone; a terminal backup event ends it.
+			if !backupSpaceUnderway(m.Event) {
+				r.backingUp = (m.Event.State == engine.StateStarting || m.Event.State == engine.StateRunning) &&
+					m.Event.Reason != engine.ReasonBackupSpace
+			}
+		case engine.PhaseRollback:
+			switch m.Event.State {
+			case engine.StateRunning:
+				r.rollingBack = true
+			case engine.StateCompleted, engine.StateFailed, engine.StateBlocked:
+				r.rollingBack = false
+			}
+			// A completed rollback is followed by the health gate, which
+			// runs until the installer's terminal event or exit.
+			r.gating = m.Event.State == engine.StateCompleted
+		}
+		if m.Event.IsTerminalFailure() || m.Event.IsSuccess() {
+			r.gating = false
 		}
 		if m.Event.Phase == engine.PhaseOptional {
 			r.optionalSeen = true
@@ -766,12 +873,30 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 		return r, nil
 
 	case engine.RawLineMsg:
+		if r.stdin != nil && !m.Truncated {
+			if r, ok := r.answerPrompt(m.Text); ok {
+				return r, nil
+			}
+		}
 		r.console = r.console.observeRaw(m.Text)
 		// Only a whole recovery-command line is a command: any other
 		// line, or a line the reader cut, clears one that came before.
 		r.pendingCommand = ""
 		if command, ok := engine.RecoveryCommand(m.Text); ok && !m.Truncated {
 			r.pendingCommand = command
+		}
+		if !m.Truncated {
+			if r.planOnly && len(r.planLines) < maxConsoleEntries {
+				if _, ok, _ := engine.ParseUpdatePlan(m.Text); ok {
+					r.planLines = append(r.planLines, m.Text)
+				}
+			}
+			if b, ok, err := engine.ParseUpdateBackup(m.Text); ok && err == nil {
+				r.backupPath = b.Path
+			}
+			if rb, ok, err := engine.ParseUpdateRollback(m.Text); ok && err == nil {
+				r.rollback = &rb
+			}
 		}
 		if r.completed && strings.HasPrefix(m.Text, mailLinePrefix) {
 			r.mailRetired = true
@@ -783,6 +908,15 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 
 	case engine.DoneMsg:
 		r.stderrTail = m.StderrTail
+		r.gating = false
+		r.endPrompts()
+		if r.planOnly {
+			// A plan run's configuration refusal is a refusal like any
+			// other: the plan run runs with machine prompts, so missing
+			// settings come as missing-config, and nothing is collected
+			// or adopted into the folder before Yes (#375).
+			return r.resolvePlan(m)
+		}
 		if m.Err == nil || !r.configRefused {
 			r.releaseRunFiles()
 		}
@@ -813,6 +947,54 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 		return r.enterStopped()
 	}
 	return r, nil
+}
+
+// resolvePlan ends a plan run (#375): engine.ResolveUpdatePlan decides
+// from the plan lines and the exit code. A plan is made ready for the
+// UpdateModel, or held first while the guided configuration collects
+// the settings it names missing; no plan is the stopped screen. A
+// failing exit with a terminal event is read as every update failure
+// is (failedKind), and one without is the installer dying unexplained:
+// the run's own events stand in for the event lines, which planLines
+// does not keep.
+func (r engineRun) resolvePlan(done engine.DoneMsg) (engineRun, tea.Cmd) {
+	exit := done.ExitCode
+	if done.Err == nil {
+		exit = 0
+	} else if exit == 0 {
+		exit = 1 // a wait or start failure: never read as a plan
+	}
+	plan, err := engine.ResolveUpdatePlan(r.planLines, exit)
+	var failure *engine.UpdateFailure
+	switch {
+	case err == nil && plan.MissingConfigKnown && len(plan.MissingConfig) > 0:
+		// The tree install.sh handed over is the session's, kept until
+		// the collection is over; the answers are held (answers), and the
+		// tree is dropped unadopted (adoptAndRetry).
+		r.plan, r.planHeld = plan, true
+		return r.beginConfigCollect()
+	case err == nil:
+		r.releaseRunFiles()
+		r.plan = plan
+		return r.readyPlan(), nil
+	case errors.As(err, &failure), errors.Is(err, engine.ErrNoTerminalEvent):
+		r.releaseRunFiles()
+		r.runErr = done.Err
+		r.exited = true
+		return r.enterStopped()
+	}
+	r.releaseRunFiles()
+	r.runErr = done.Err
+	r.planErr = err
+	return r.enterStopped()
+}
+
+// readyPlan marks the plan run finished with its plan, for the
+// UpdateModel to show: not a success, and no outcome of its own.
+func (r engineRun) readyPlan() engineRun {
+	r.planReady, r.planHeld = true, false
+	r.state = runSucceeded
+	return r
 }
 
 // handleStreamEnded closes out a run whose stream has stopped.
@@ -859,6 +1041,10 @@ func (r engineRun) succeed() (engineRun, tea.Cmd) {
 		r.URL = d.AppURL
 	}
 	r.ServiceNotes = r.serviceNotes()
+	if r.backupPath != "" {
+		// First in the notes slot (#376).
+		r.ServiceNotes = append([]string{updateBackupNote(r.backupPath)}, r.ServiceNotes...)
+	}
 	r.Elapsed = r.console.elapsed()
 	r.state = runSucceeded
 	r.Done = true
@@ -943,8 +1129,15 @@ func (r engineRun) handleKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 			}
 			return r, nil
 		}
+		if r.state == runConfigCollect && r.answering {
+			r.endPrompting()
+		}
 		if r.state == runStreaming && r.stream != nil {
 			return r.beginStop()
+		}
+		if r.state == runStopping && r.held() {
+			// A second Ctrl-C never cuts a backup or rollback short.
+			return r, nil
 		}
 		// Anything else, including a second Ctrl-C while stopping, is
 		// the usual force.
@@ -967,6 +1160,13 @@ func (r engineRun) handleKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 				r.copiedCommand = true
 				return r, copyToClipboard(os.Stdout, strings.Join(visibleWords(r.recoveryCommand), " "))
 			case installAgain, updateAgain:
+				if r.replan {
+					// An apply run's Update again is a fresh plan, the
+					// UpdateModel's to start (#375).
+					r.releaseRunFiles()
+					r.replanWanted = true
+					return r, nil
+				}
 				// The same run again, in-flow: the profile and the
 				// notice stand. After an unfinished rollback the
 				// installer finishes putting the folder back first.
@@ -998,15 +1198,20 @@ func (r engineRun) handleKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 // stopGrace (the pattern of docker stop and systemd's TimeoutStopSec),
 // or by afterCommitStopGrace past the commit, where compose up runs to
 // its own bound first: an Update then rolls forward, a fresh Install
-// rolls back (#297).
+// rolls back (#297). A resumed Update takes it too, commit event or not:
+// the earlier run may already be past the commit.
 // Nothing here cancels a context the engine was built on: its
 // detachedCommand cancel would SIGKILL the group before the trap ran,
 // and BuildEngineCommand builds it on context.Background().
 func (r engineRun) beginStop() (engineRun, tea.Cmd) {
 	stream, grace := r.stream, stopGrace
-	if r.committed {
+	if r.committed || r.resumed() {
 		grace = afterCommitStopGrace(os.Getenv)
 	}
+	// A prompt waiting on the apply run's stdin gets the protocol's
+	// end-of-input abort, so the installer stops at once rather than
+	// waiting out the grace (#375).
+	r.endPrompts()
 	stream.Terminate()
 	r.state = runStopping
 	return r, func() tea.Msg {
@@ -1017,6 +1222,19 @@ func (r engineRun) beginStop() (engineRun, tea.Cmd) {
 			return engineStoppedMsg{forced: true}
 		}
 	}
+}
+
+// resumed says this is an update carrying on an interrupted one with the
+// backup it took (resumes, on the plan the apply run was handed).
+func (r engineRun) resumed() bool {
+	return r.action == deploy.ActionUpdate && resumes(r.plan)
+}
+
+// held says a stop is waiting out an update's backup, rollback or the
+// health gate after a completed rollback, which the launcher never cuts
+// short (#376).
+func (r engineRun) held() bool {
+	return r.action == deploy.ActionUpdate && (r.backingUp || r.rollingBack || r.gating)
 }
 
 // quitNow ends the run and the launcher, killing the engine first if
@@ -1034,7 +1252,7 @@ func (r engineRun) quitNow(force bool) (engineRun, tea.Cmd) {
 	// the killed installer's own DoneMsg can still be handled before the
 	// quit.
 	if killed && r.state == runStopping && r.exitNote == "" {
-		r.exitNote = forcedStopNote(r.action, r.committed)
+		r.exitNote = forcedStopNote(r.action, r.resumed())
 	}
 	r.cfg.close()
 	// A removal this defers to a configuration preparation still
@@ -1046,18 +1264,18 @@ func (r engineRun) quitNow(force bool) (engineRun, tea.Cmd) {
 
 // forcedStopNote is the owner's wording for a stop whose installer was
 // still undoing its work when the launcher ended it. A stopped update
-// says "before updating again" (decision 21a). An update is never
-// rolled back, so nothing of it is "half restored": its note names
-// Orbit's services instead, and once past its commit (committed) the
-// installer was rolling forward, not undoing anything (orbit
-// docs/engine-events.md, "install.sh after the commit", #1518).
-func forcedStopNote(action deploy.Action, committed bool) string {
+// says "before updating again" (decision 21a) and names Orbit's services
+// rather than the folder. A forced stop can land only outside a backup
+// or rollback, which are never cut short (#376), so an update's note
+// reads the same before and after its commit. A resumed update's claims no
+// undoing and nothing put back: the earlier run may have got further.
+func forcedStopNote(action deploy.Action, resumed bool) string {
+	if resumed {
+		return "the update was stopped, but Orbit's installer was still working when the launcher stopped waiting and ended it. " +
+			"Orbit's services may not all be running — choose Update again to carry on with the update."
+	}
 	if action == deploy.ActionUpdate {
-		doing := "still undoing its work"
-		if committed {
-			doing = "still working"
-		}
-		return "the update was stopped, but Orbit's installer was " + doing + " when the launcher stopped waiting and ended it. " +
+		return "the update was stopped, but Orbit's installer was still undoing its work when the launcher stopped waiting and ended it. " +
 			"Orbit's services may not all be running — open Repair to check them before updating again."
 	}
 	return "the " + string(action) + " was stopped, but Orbit's installer was still undoing its work when the launcher stopped waiting and ended it. " +
@@ -1137,6 +1355,10 @@ const (
 	// stoppedHandoffRefused is the strict mode's refusal of the terminal
 	// handoff.
 	stoppedHandoffRefused
+	// stoppedRollbackUnfinished is an update that found an earlier update's
+	// rollback interrupted (a plan run, or an apply run that meets it): one
+	// command finishes it.
+	stoppedRollbackUnfinished
 )
 
 // stopKind reads how the run stopped.
@@ -1146,9 +1368,11 @@ func (r engineRun) stopKind() stopKind {
 		return stoppedHandoffRefused
 	case r.startFailed:
 		return stoppedCouldNotStart
+	case r.planErr != nil:
+		return stoppedCannotGoAhead
 	case r.lastFailed != nil:
 		return r.failedKind(*r.lastFailed)
-	case r.sawEvent && (r.exited || r.streamCut):
+	case (r.sawEvent || r.planOnly) && (r.exited || r.streamCut):
 		return stoppedDied
 	case r.exited:
 		return stoppedSaidNothing
@@ -1164,6 +1388,9 @@ func (r engineRun) stopKind() stopKind {
 // recovery-command line never arrived: the folder or Docker is not as it
 // was, so the screen must not say it is.
 func (r engineRun) failedKind(e engine.Event) stopKind {
+	if _, ok := r.rollbackUnfinished(e); ok {
+		return stoppedRollbackUnfinished
+	}
 	command := r.recoveryCommand != "" || e.Recovery == engine.RecoveryHasCommand
 	switch e.Action {
 	case engine.ActionRetry:
@@ -1183,6 +1410,65 @@ func (r engineRun) failedKind(e engine.Event) stopKind {
 	return stoppedCannotGoAhead
 }
 
+// The two commands the installer prints when an earlier update's rollback
+// was interrupted (orbit docs/engine-events.md, "Finishing an interrupted
+// rollback"): the first restores that update's backup, the second restores
+// nothing.
+const (
+	finishRollbackCommand = finishRollbackEnv + "=yes ./update.sh"
+	plainUpdateCommand    = "./update.sh"
+)
+
+// backupSpaceUnderway says a backup event is the installer measuring the
+// room and not over (any state but failed, blocked or completed).
+func backupSpaceUnderway(e engine.Event) bool {
+	if e.Phase != engine.PhaseBackup || e.Reason != engine.ReasonBackupSpace {
+		return false
+	}
+	switch e.State {
+	case engine.StateFailed, engine.StateBlocked, engine.StateCompleted:
+		return false
+	}
+	return true
+}
+
+// rollbackUnfinished says an update ended with an earlier update's
+// rollback interrupted: a terminal failure with action=repair and
+// recovery=command, no rollback line and no rollback event, whose command
+// is exactly one of the two above (never parsed, never the installer's
+// prose). restores says the command restores the backup. Anything else is
+// the other refusals.
+func (r engineRun) rollbackUnfinished(e engine.Event) (restores, ok bool) {
+	if r.action != deploy.ActionUpdate || r.rollback != nil || r.rollbackSeen ||
+		e.Action != engine.ActionRepair || e.Recovery != engine.RecoveryHasCommand {
+		return false, false
+	}
+	switch strings.TrimSpace(r.recoveryCommand) {
+	case finishRollbackCommand:
+		return true, true
+	case plainUpdateCommand:
+		return false, true
+	}
+	return false, false
+}
+
+// rollbackUnfinishedNow is rollbackUnfinished for the run's terminal event.
+func (r engineRun) rollbackUnfinishedNow() (restores, ok bool) {
+	if r.lastFailed == nil {
+		return false, false
+	}
+	return r.rollbackUnfinished(*r.lastFailed)
+}
+
+// resumedNothingPutBack says an apply run of a resumed update ended with
+// nothing put back: a retry with no rollback event and no rollback line,
+// failure or stop alike (the launcher cannot tell which side of the commit
+// it was on).
+func (r engineRun) resumedNothingPutBack(kind stopKind) bool {
+	return !r.planOnly && r.resumed() && !r.rollbackSeen && r.rollback == nil &&
+		(kind == stoppedBeforeWriting || kind == stoppedUndoneButDocker)
+}
+
 // forgetStop drops what a stop left behind, for a failure that is the
 // launcher's or the guided installer's own, or a fresh run.
 func (r *engineRun) forgetStop() {
@@ -1195,6 +1481,8 @@ func (r *engineRun) forgetStop() {
 	r.exited, r.streamCut, r.handoffRefused = false, false, false
 	r.pendingCommand, r.recoveryCommand, r.copiedCommand = "", "", false
 	r.folderEntries, r.folderRead, r.folderPending, r.folderFailed = nil, nil, false, false
+	r.planLines, r.planErr, r.planReady, r.planHeld = nil, nil, false, false
+	r.backupPath, r.rollback, r.backingUp, r.rollingBack, r.replanWanted = "", nil, false, false, false
 }
 
 // enterStopped puts the run on the stopped screen, the caret on its
@@ -1334,7 +1622,7 @@ func (r engineRun) stoppedRows() []string {
 			break
 		}
 		fallthrough
-	case stoppedBeforeWriting, stoppedUndone, stoppedUndoneButDocker, stoppedDied:
+	case stoppedBeforeWriting, stoppedUndone, stoppedUndoneButDocker, stoppedDied, stoppedRollbackUnfinished:
 		again := installAgain
 		if r.action == deploy.ActionUpdate {
 			again = updateAgain
@@ -1349,9 +1637,10 @@ func (r engineRun) stoppedRows() []string {
 }
 
 // stopSentence is the one sentence saying what happened to the folder
-// and Docker; "" where the failure's own words stand instead. An update
-// is never rolled back, so its sentences key off the action alone and
-// never say "undone".
+// and Docker; "" where the failure's own words stand instead. An
+// update's sentences key off the action, and after a rollback off the
+// installer's rollback line (rollbackOutcome, #376); with no such line
+// they never say anything was put back.
 func (r engineRun) stopSentence(kind stopKind) string {
 	switch kind {
 	case stoppedDied:
@@ -1362,6 +1651,54 @@ func (r engineRun) stopSentence(kind stopKind) string {
 		return "The launcher couldn't start the installer."
 	}
 	if r.action == deploy.ActionUpdate {
+		to, from := r.planVersions()
+		switch r.rollbackOutcome(kind) {
+		case rollbackPutBack:
+			if r.resumed() && r.rollback.Data == "restored" {
+				// The backup of the earlier update was restored: say what
+				// that costs (the installer does so only when told to).
+				when := "as they were when the backup was taken. Anything stored after that is lost."
+				if taken := backupTaken(r.plan.Backup); taken != "" {
+					when = "as they were when the backup was taken, " + taken + ". Anything stored after that is lost."
+				}
+				if to == "" {
+					return "The update failed. The previous version is running again, with your settings and data " + when
+				}
+				return "The update to " + to + " failed. Orbit " + from + " is running again, with your settings and data " + when
+			}
+			if to == "" {
+				return "The update failed. The previous version is running again, with your settings and data as they were before."
+			}
+			return "The update to " + to + " failed. Orbit " + from + " is running again, with your settings and data as they were before."
+		case rollbackNotPutBack:
+			// Only the installer's own "stopped" earns "Orbit is stopped".
+			clause := ""
+			switch r.rollback.Containers {
+			case "stopped":
+				clause = " Orbit is stopped."
+			case "unknown":
+				clause = " Orbit's containers may still be running."
+			}
+			if to == "" {
+				return "The update failed and couldn't be fully put back." + clause
+			}
+			return "The update to " + to + " failed and couldn't be fully put back." + clause
+		}
+		switch {
+		case kind == stoppedRollbackUnfinished:
+			return "An earlier update failed, and putting the previous version back was interrupted. Nothing was changed just now."
+		case r.planOnly && r.rollback == nil && (kind == stoppedNotReady || kind == stoppedUndoneButDocker):
+			// A plan run changes nothing: whatever it refused, it refused
+			// before touching anything.
+			return "The update can't go ahead yet. Nothing was changed just now."
+		case r.resumedNothingPutBack(kind):
+			if r.plan.To == "" {
+				return "The update did not finish. Nothing was put back and no backup was restored; Orbit may not be running."
+			}
+			return "The update to " + shownVersion(r.plan.To) + " did not finish. Nothing was put back and no backup was restored; Orbit may not be running."
+		case r.rollbackSeen && r.rollback == nil && (kind == stoppedUndone || kind == stoppedUndoneButDocker):
+			return "The update did not finish. The installer began putting the previous version back and did not say how that ended."
+		}
 		switch kind {
 		case stoppedBeforeWriting, stoppedUndone, stoppedUndoneButDocker:
 			return "The update did not finish. Orbit's services were not changed."
@@ -1390,10 +1727,50 @@ func (r engineRun) stopSentence(kind stopKind) string {
 }
 
 // nextSteps are the muted lines saying what to do next, one per line;
-// an Update's screen has none. After a recovery command the first is
-// the line under its box.
+// an Update's screen has one only after a rollback it has the line for
+// (#376). After a recovery command the first is the line under its box.
 func (r engineRun) nextSteps(kind stopKind) []string {
 	if r.action == deploy.ActionUpdate {
+		switch r.rollbackOutcome(kind) {
+		case rollbackPutBack:
+			if r.recoveryCommand != "" {
+				// The installer left a command to run: that is the next
+				// step, under its box, before an update again.
+				return []string{"Run this in a terminal from the folder, then choose Update again"}
+			}
+			return []string{"run the update again later; keep the lines above if you ask for help"}
+		case rollbackNotPutBack:
+			if r.recoveryCommand != "" {
+				return []string{"Run this in a terminal from the folder, then choose Update again"}
+			}
+			return []string{"do what the lines above say in a terminal, then choose Update again"}
+		}
+		const runThen = "Run this in a terminal from the folder, then choose Update again"
+		switch {
+		case kind == stoppedRollbackUnfinished:
+			return []string{runThen}
+		case r.planOnly && r.rollback == nil && (kind == stoppedNotReady || kind == stoppedUndoneButDocker):
+			if r.recoveryCommand != "" {
+				return []string{runThen}
+			}
+			// The command's line never arrived: the lines above say what to do.
+			return []string{"do what the lines above say in a terminal, then choose Update again"}
+		case r.resumedNothingPutBack(kind):
+			// The box's step replaces the first; the second stays, unless the
+			// person has said yes to a restore already.
+			steps := []string{"choose Update again to carry on from here"}
+			if r.recoveryCommand != "" {
+				steps[0] = runThen
+			}
+			if !finishRollbackSet(os.Getenv) {
+				loss := "since that backup was taken."
+				if taken := backupTaken(r.plan.Backup); taken != "" {
+					loss = "after " + taken + "."
+				}
+				steps = append(steps, "if carrying on keeps failing, run ./update.sh from the folder in a terminal: when it fails there, it asks before it puts the previous version back and restores the backup, which loses anything Orbit stored "+loss)
+			}
+			return steps
+		}
 		return nil
 	}
 	const fixNamed = "fix what the installer names above, then install again"
@@ -1422,6 +1799,69 @@ func (r engineRun) nextSteps(kind stopKind) []string {
 	return nil
 }
 
+// rollbackOutcome is how an update's rollback ended, as its stopped
+// screen tells it (#376): put back is a retry after a rollback whose
+// line says complete, not put back a repair whose line says incomplete.
+// Anything else, a missing or cut rollback line included, is none, and
+// the screen keeps the words it had before.
+type rollbackOutcome int
+
+const (
+	rollbackNone rollbackOutcome = iota
+	rollbackPutBack
+	rollbackNotPutBack
+)
+
+func (r engineRun) rollbackOutcome(kind stopKind) rollbackOutcome {
+	if r.action != deploy.ActionUpdate || r.rollback == nil {
+		return rollbackNone
+	}
+	switch {
+	case r.rollback.Result == "complete" && (kind == stoppedUndone || kind == stoppedUndoneButDocker):
+		return rollbackPutBack
+	case r.rollback.Result == "incomplete" && kind == stoppedNotReady:
+		return rollbackNotPutBack
+	}
+	return rollbackNone
+}
+
+// planVersions are the plan's To and From as a screen shows them, both
+// "" unless the plan names both releases.
+func (r engineRun) planVersions() (to, from string) {
+	if r.plan.To == "" || r.plan.From == "" || r.plan.From == "none" {
+		return "", ""
+	}
+	return shownVersion(r.plan.To), shownVersion(r.plan.From)
+}
+
+// rollbackStands is the row under a not-put-back sentence: what the
+// rollback line says stands, in plain words, joined by the separator.
+func rollbackStands(rb engine.UpdateRollback) string {
+	words := map[string]string{
+		"files=restored":      "files put back",
+		"files=kept":          "files not put back",
+		"containers=previous": "containers from the previous version",
+		"containers=stopped":  "containers stopped",
+		"containers=unknown":  "containers not known to be stopped",
+		"data=restored":       "data restored from the backup",
+		"data=unchanged":      "data unchanged",
+		"data=interrupted":    "data restore interrupted",
+	}
+	var facts []string
+	for _, f := range []string{"files=" + rb.Files, "containers=" + rb.Containers, "data=" + rb.Data} {
+		if w, ok := words[f]; ok {
+			facts = append(facts, w)
+		}
+	}
+	return strings.Join(facts, style.Separator)
+}
+
+// updateBackupNote is the success screen's note naming the backup the
+// update took (#376).
+func updateBackupNote(path string) string {
+	return "backup kept at " + visibleText(path) + " — keep it until you're sure of the new version"
+}
+
 // view renders whichever screen the run is on.
 func (r engineRun) view(width, height int) string {
 	if width == 0 {
@@ -1439,8 +1879,34 @@ func (r engineRun) view(width, height int) string {
 		// An Update past its commit undoes nothing (orbit
 		// docs/engine-events.md, "install.sh after the commit", #1518):
 		// the working line stands alone.
-		if r.action == deploy.ActionUpdate && r.committed {
-			detail = ""
+		text := "stopping the " + string(r.action)
+		if r.action == deploy.ActionUpdate {
+			// A backup or rollback under way is waited out (#376); past
+			// the commit a fresh update's installer finishes its step,
+			// then puts the previous version back, and a resumed one
+			// restores its backup only when ORBIT_FINISH_ROLLBACK=yes.
+			var words string
+			switch {
+			case r.backingUp:
+				text, words = "finishing the backup first", "the backup is taken and checked before the update stops — nothing has been changed"
+			case r.rollingBack:
+				text, words = "finishing the rollback first", "the previous version is being put back — this can take several minutes"
+			case r.gating:
+				text, words = "finishing the health check first", "the previous version is back and being checked before the update stops — this can take a few minutes"
+			case r.resumed():
+				// The earlier run may be past the commit, so this one
+				// never says it undoes anything; only a set
+				// ORBIT_FINISH_ROLLBACK lets the installer restore.
+				words = "the installer finishes the step it is on, then stops without restoring the backup — this can take a few minutes"
+				if finishRollbackSet(os.Getenv) {
+					words = "the installer finishes the step it is on, then may put the previous version back and restore the backup — this can take several minutes"
+				}
+			case r.committed:
+				words = "the installer finishes the step it is on, then puts the previous version back — this can take a few minutes"
+			}
+			if words != "" {
+				detail = strings.Join(wrapWordsIn(words, measure(width, proseWidth), textArea(width)), "\n")
+			}
 		}
 		if r.action == deploy.ActionInstall && r.committed && !r.optionalSeen {
 			// Past the commit the installer lets compose up run to its
@@ -1460,7 +1926,7 @@ func (r engineRun) view(width, height int) string {
 				measure(width, proseWidth), textArea(width)), "\n")
 		}
 		return skyBlock(r.console.sky, width, height,
-			workingLine(r.console.spinner, "stopping the "+string(r.action), detail))
+			workingLine(r.console.spinner, text, detail))
 	case runConfigSignInMode:
 		return r.viewConfigSignInMode(width, height)
 	case runConfigCollect:
@@ -1495,15 +1961,40 @@ func (r engineRun) viewFailed(width, height int) string {
 			fmt.Fprintln(&b, style.Ink.Render(row))
 		}
 	}
+	outcome := r.rollbackOutcome(kind)
+	if outcome == rollbackNotPutBack {
+		if stands := rollbackStands(*r.rollback); stands != "" {
+			writeWrappedIn(&b, style.MutedText, stands, limit, textArea(width))
+		}
+	}
+	if r.planErr != nil {
+		writeWrappedIn(&b, style.Tagline, errorWords(r.planErr), limit, textArea(width))
+	}
 	switch kind {
 	case stoppedCouldNotStart, stoppedOther, stoppedHandoffRefused:
 		if r.runErr != nil {
 			writeWrappedIn(&b, style.Tagline, errorWords(r.runErr), limit, textArea(width))
 		}
 	default:
-		if r.sawEvent {
+		// An interrupted rollback found by a plan run has no stage of its
+		// own: the event's phase is the backup's, and nothing was backed up.
+		if r.sawEvent && kind != stoppedRollbackUnfinished {
 			// The step that failed, not "Rolling back" (#257, owner 2a).
 			writeWrappedIn(&b, style.MutedText, "stage: "+r.console.progressWord(), limit, textArea(width))
+		}
+	}
+	kept := ""
+	switch {
+	case outcome != rollbackNone:
+		kept = r.rollback.Backup
+	case r.resumedNothingPutBack(kind):
+		// No rollback line: the plan names the backup that is kept.
+		kept = visibleText(r.plan.Backup)
+	}
+	if kept != "" {
+		// The path is laid out as the sentence is: it may be long.
+		for _, row := range wrapHard("backup kept at "+kept, limit, width-4, folderRows) {
+			fmt.Fprintln(&b, style.MutedText.Render(row))
 		}
 	}
 	if r.handoffErr != nil {
@@ -1529,6 +2020,15 @@ func (r engineRun) viewFailed(width, height int) string {
 		// broken between its words only, so it reads whole; Copy command
 		// copies the raw line.
 		fmt.Fprintln(&after)
+		if restores, ok := r.rollbackUnfinishedNow(); ok {
+			// What the command does, in ink, directly above it: it may cost
+			// the person what Orbit stored since the backup was taken.
+			warning := "The command below finishes putting it back. No backup is restored."
+			if restores {
+				warning = "The command below finishes putting it back. It restores the backup that update took: anything Orbit stored after that backup was taken is lost."
+			}
+			writeWrappedIn(&after, style.Ink, warning, limit, textArea(width))
+		}
 		for _, line := range commandBox(r.recoveryCommand, width) {
 			fmt.Fprintln(&after, line)
 		}

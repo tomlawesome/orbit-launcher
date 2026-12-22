@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -53,8 +54,13 @@ func TestApp_RealPTY_UpdateWithAnExistingDeploymentShowsTheConfirmScreen(t *test
 	testutil.WriteEnvOrbit(t, filepath.Join(dir, deploy.EnvFile))
 	testutil.WriteComposeFile(t, filepath.Join(dir, deploy.ComposeFile))
 
-	binPath := launcher.BuildBinary(t)
-	console, cmd := startUnderPTYInDir(t, binPath, dir)
+	// Update opens with its plan run (#375); any other run fails.
+	console := newConsole(t, 80, 24, 10*time.Second)
+	cmd := exec.Command(launcher.BuildBinary(t))
+	cmd.Dir = dir
+	cmd.Env = append(launcher.HermeticEnv(launcher.Animation),
+		"ORBIT_LAUNCHER_INSTALL_SCRIPT_URL="+launcher.ServeScript(t, withPlanRun("#!/usr/bin/env bash\nexit 1\n")))
+	console.start(t, cmd)
 	skipArrival(t, console)
 
 	if err := console.expectString("Install"); err != nil {
@@ -67,13 +73,14 @@ func TestApp_RealPTY_UpdateWithAnExistingDeploymentShowsTheConfirmScreen(t *test
 		t.Fatalf("caret was not preselected on Update: %v", err)
 	}
 	console.send("\r") // Enter
-	if err := console.expectString("Pull the latest Orbit and update this deployment"); err != nil {
+	if err := console.expectString(confirmQuestion); err != nil {
 		t.Fatalf("did not reach the Update confirm screen: %v", err)
 	}
-	// The confirm screen's identity line carries the bare FQDN — the
-	// scheme is launcher noise at a glance, same as the splash.
-	if err := console.expectString("mail.example.com"); err != nil {
-		t.Fatalf("did not see the detected deployment's host: %v", err)
+	// The confirmation shows the plan (#375); the identity line it had
+	// before is gone with the old confirm screen (design 2026-11-27, "What
+	// goes").
+	if err := console.expectString("Update to   v0.3.7"); err != nil {
+		t.Fatalf("the confirmation does not show the plan: %v", err)
 	}
 
 	// Escape is one step back, to the menu (#210, owner 4a), and never

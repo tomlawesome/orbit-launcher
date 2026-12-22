@@ -30,16 +30,16 @@ import (
 // importing them takes about a second.
 const importSecrets = 10000
 
-// alwaysRefusesConfiguration is an install.sh that refuses for
-// configuration on every run, handing its configure tree over as
-// install.sh does, so an Update goes straight into guided
-// configuration, whose preparation imports the deployment's
-// configuration.
-var alwaysRefusesConfiguration = handsOverTree(`#!/usr/bin/env bash
+// alwaysRefusesConfiguration is an install.sh that answers the plan run
+// with a plan (#375) and refuses for configuration on every other run,
+// handing its configure tree over as install.sh does, so a confirmed
+// Update goes straight into guided configuration, whose preparation
+// imports the deployment's configuration.
+var alwaysRefusesConfiguration = withPlanRun(handsOverTree(`#!/usr/bin/env bash
 echo "phase=host component=host state=completed reason=host-tools action=check elapsed=0s"
 echo "phase=configuration component=configuration state=failed reason=configuration-failure action=retry elapsed=0s"
 `+configRefusal+`  exit 1
-`, fakeMachineConfigure)
+`, fakeMachineConfigure))
 
 // deploymentWithSecrets is an installed deployment whose .orbit-secrets
 // holds n secrets.
@@ -91,10 +91,7 @@ func updateIntoImport(t *testing.T, binPath, dir, tmp, scriptURL string, copied 
 		t.Fatalf("Update was not preselected for the deployment: %v", err)
 	}
 	console.send("\r")
-	if err := console.expectString("Pull the latest Orbit and update this deployment"); err != nil {
-		t.Fatalf("did not reach the Update confirm screen: %v", err)
-	}
-	console.send("\r")
+	confirmUpdate(t, console)
 
 	// The wait fails only when the copy stops: no new secret for 60 s. A
 	// total deadline failed on busy shared runners however long it was

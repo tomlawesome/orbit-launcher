@@ -39,9 +39,9 @@ func updateRunApp(t *testing.T, w int, msgs ...any) AppModel {
 	dir := shortTempDir(t)
 	writeEnv(t, dir, "APP_URL="+mailURL+"\n")
 	m, queue := wiringModel(t, dir, mailURL, &claimRecorder{})
-	m.flowSeams.prepareEngine = fakeEngine(nil, msgs...)
-	m = openUpdate(t, m, nil)
-	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit
+	m.flowSeams.prepareEngine = planFirst(fakeEngine(nil, msgs...)) // the plan run first (#375)
+	m = openUpdate(t, m, queue)
+	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Yes
 	m = drive(t, m, cmd, queue)
 	m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: w, Height: 30})
 	return m

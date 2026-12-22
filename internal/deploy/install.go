@@ -162,6 +162,35 @@ func WithChannel(cmd *exec.Cmd, channel string) {
 	cmd.Env = append(cmd.Env, ChannelEnv+"="+channel)
 }
 
+// WithPlan makes an update's engine command its plan run: --plan right
+// after --update, so install.sh reports what the update would do and
+// changes nothing (#375). Only an update has a plan: a command without
+// --update is a launcher bug, and it panics rather than run something
+// else.
+func WithPlan(cmd *exec.Cmd) {
+	for i, arg := range cmd.Args {
+		if arg == "--"+string(ActionUpdate) {
+			cmd.Args = append(cmd.Args[:i+1], append([]string{"--plan"}, cmd.Args[i+1:]...)...)
+			return
+		}
+	}
+	panic("deploy.WithPlan: not an update command")
+}
+
+// ConfigurePromptsEnv set to "machine" makes install.sh ask for missing
+// settings in the machine prompt protocol (orbit docs/engine-events.md,
+// "Machine prompts (v0)") instead of refusing: a plan run then lists them
+// as missing-config, and an apply run asks for each one over its stdin
+// (#375, ai/orbit#1573).
+const ConfigurePromptsEnv = "ORBIT_CONFIGURE_PROMPTS"
+
+// WithMachinePrompts adds ConfigurePromptsEnv=machine to cmd's
+// environment, after whatever it already holds, so it wins over an
+// inherited value.
+func WithMachinePrompts(cmd *exec.Cmd) {
+	cmd.Env = append(cmd.Env, ConfigurePromptsEnv+"=machine")
+}
+
 // FolderMovedEnv asks install.sh to make the containers again in this
 // folder when the one they were made in is gone (#1576).
 const FolderMovedEnv = "ORBIT_INSTALL_FOLDER_MOVED"

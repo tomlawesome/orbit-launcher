@@ -212,9 +212,12 @@ func startStraightFlowUntil(t *testing.T, name string, seams engineRunSeams, wha
 		f.model = m
 	case "Update":
 		var m UpdateModel
+		// The plan run answers first; the refusal is the apply run's (#375).
+		seams.prepareEngine = planFirst(seams.prepareEngine)
 		m, queue = newTestUpdateModel(testDeployment(), seams)
+		m = toConfirmation(t, m, queue)
 		var updated tea.Model
-		updated, cmd = m.Update(key(tea.KeyEnter))
+		updated, cmd = m.Update(key(tea.KeyEnter)) // Yes
 		f.model = updated
 	default:
 		t.Fatalf("unknown flow %q", name)

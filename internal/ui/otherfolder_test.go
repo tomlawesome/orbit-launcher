@@ -76,12 +76,14 @@ func otherFolderApp(t *testing.T, other string) (m AppModel, dir string, prepare
 	return m, dir, prepared, asked
 }
 
-// openFlow chooses the menu row label and lets the flow start.
-func openFlow(t *testing.T, m AppModel, label string) AppModel {
+// openFlow chooses the menu row label and lets the flow start; pushed is
+// the app's own sink, when it has a sender (Update's plan run, #375).
+func openFlow(t *testing.T, m AppModel, label string, pushed ...*sink) AppModel {
 	t.Helper()
+	m = withAmbientSender(t, m)
 	m = moveCaretTo(t, m, label)
 	m, cmd := updateAs(t, m, key(tea.KeyEnter))
-	return drive(t, m, cmd)
+	return drive(t, m, cmd, pushed...)
 }
 
 // assertRefusal checks the whole refusal screen: the amber mark, a title

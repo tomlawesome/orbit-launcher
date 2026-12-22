@@ -1,16 +1,15 @@
 package ui
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
+	"github.com/tomlawesome/orbit-launcher/internal/engine"
 	"github.com/tomlawesome/orbit-launcher/internal/release"
 	"github.com/tomlawesome/orbit-launcher/internal/ui/starfield"
 	"github.com/tomlawesome/orbit-launcher/internal/ui/style"
@@ -20,34 +19,30 @@ type updateState int
 
 const (
 	updateStateNotFound updateState = iota
-	updateStateConfirm
+	// updateStatePlanning is the plan run in the mission console (#375):
+	// install.sh --update --plan, which reports what the update would do
+	// and changes nothing. Its stopped screen is the run's.
+	updateStatePlanning
+	// updateStatePlanned is the confirmation: the plan's rows and Yes/No.
+	updateStatePlanned
+	// updateStateRunning is the apply run, pinned to the plan's release.
 	updateStateRunning
 	// updateStateOtherFolder is the dead end for a deployment whose app
 	// container was started from another folder (#316).
 	updateStateOtherFolder
-	// updateStateNewer is the dead end for an installed Orbit newer than
-	// the current release: install.sh does not downgrade (#336).
-	updateStateNewer
-	// updateStateCurrent is the dead end for an installed Orbit that is
-	// already the current release: Update is not a refresh, Repair is
-	// (#336, owner 17b).
+	// updateStateCurrent is the dead end for a plan whose release is the
+	// installed one: Update is not a refresh, Repair is (#336, owner 17b).
 	updateStateCurrent
 )
 
-// UpdateModel is the Update flow: confirm, then the same mission
-// console the Install flow uses (see internal/ui/enginerun.go), with
-// the engine run flagged --update. install.sh is idempotent against an
-// existing deployment: it pulls the latest image, refreshes deployment
-// assets, and runs its own configuration migration, preserving the
-// existing .env-orbit values.
-//
-// The confirm screen shows the plan, then the run applies exactly that
-// plan (#336): it names the installed and the target Orbit once the
-// release lookup answers, and when the target came from the latest
-// release the run is pinned to it (ORBIT_CHANNEL=<version>), so
-// install.sh verifies and installs the release shown or refuses. Enter
-// before the lookup answers waits for it, as Remove's waits for its
-// running check; an unknown answer starts nothing on its own.
+// UpdateModel is the Update flow (#375): show the plan, then apply
+// exactly that plan, as terraform plan/apply does. Choosing Update runs
+// install.sh --plain --update --plan in the mission console; its plan
+// line is the confirmation's rows; Yes runs install.sh --plain --update
+// pinned to the plan's release (ORBIT_CHANNEL=<to>), so install.sh
+// verifies and installs the release shown or refuses. The checkpoint,
+// apply, verify and rollback are the installer's; the console shows its
+// stages, and the stopped screen how a rollback ended (#376).
 type UpdateModel struct {
 	width, height int
 	star          starfield.Model
@@ -56,10 +51,27 @@ type UpdateModel struct {
 	deployment    *deploy.Deployment
 	detectErr     error // deploy.Detect's error for targetDir; see RemoveModel
 	state         updateState
-	confirm       menu // updateConfirmRows, or launcherConfirmRows with launcherVersion
+	// planned is the confirmation's rows: plannedRows, or
+	// launcherPlannedRows with launcherVersion.
+	planned menu
+	// plan is the plan run's plan, shown on the confirmation and handed
+	// to the apply run.
+	plan engine.UpdatePlan
+	// held is the answers held for install.sh's machine prompts (#375):
+	// field name to value, collected while the plan run's missing
+	// settings were asked for, and given to the apply run, which answers
+	// its prompts from them. Never written to the folder.
+	held map[string]string
+	// started is the plan run having been started: the Init message
+	// starts it once.
+	started bool
+	// lateMismatch is a running answer naming another folder that came
+	// while the plan run was reading: the refusal then replaces the
+	// confirmation the plan would have shown (#316).
+	lateMismatch *deploy.Mismatch
 
 	// launcherVersion is the newer launcher the splash's check found, ""
-	// when none is known (#349): the confirm screen then shows the
+	// when none is known (#349): the confirmation then shows the
 	// installer command in a copyable box. clipboard and copied are as
 	// RemoveModel's.
 	launcherVersion string
@@ -75,31 +87,15 @@ type UpdateModel struct {
 	// it is set, a running answer whose folder is still gone is no
 	// mismatch. It lives as long as this flow.
 	carriedOn bool
-	// recreate is set by "Run from this folder" (#1576): the engine run is
-	// asked, in its environment, to make the containers again here.
+	// recreate is set by "Run from this folder" (#1576): the engine runs
+	// are asked, in their environment, to make the containers again here.
 	recreate bool
 	// leaveNote is "Move it back"'s line for AppModel (#1576).
 	leaveNote string
 
-	// left is Esc, Cancel or Menu on the flow's first screen: back to the
-	// main menu with nothing started (#210).
+	// left is Esc, No or Menu on a screen that started nothing: back to
+	// the main menu with nothing started (#210).
 	left bool
-
-	// installedAt and lookupInstalledAt: see RemoveModel.
-	installedAt       time.Time
-	lookupInstalledAt func(context.Context, *deploy.Deployment) time.Time
-
-	// The release the update would install (#336). lookupTarget is the
-	// seam (nil: no lookup and no network, as the splash's update check);
-	// targetKnown is set once it has answered, whichever way, with
-	// targetErr its failure. awaiting is a held Enter waiting for that
-	// answer; frame is its working line's spinner frame.
-	target       release.Target
-	targetErr    error
-	targetKnown  bool
-	awaiting     bool
-	frame        int
-	lookupTarget func(context.Context) (release.Target, error)
 
 	run engineRun
 
@@ -115,17 +111,19 @@ type UpdateModel struct {
 // the model honestly says so rather than pretending there's something to
 // update.
 func NewUpdateModel(d *deploy.Deployment, targetDir, version string) UpdateModel {
-	state := updateStateConfirm
+	state := updateStatePlanning
 	if d == nil {
 		state = updateStateNotFound
 	}
-	return UpdateModel{deployment: d, targetDir: targetDir, version: version, state: state, confirm: newMenu(updateConfirmRows...)}
+	return UpdateModel{deployment: d, targetDir: targetDir, version: version, state: state, planned: newMenu(plannedRows...)}
 }
 
-var updateConfirmRows = []string{"Update Orbit", "Cancel"}
+// plannedRows are the confirmation's rows: upstream's answers to its
+// question (#375, note §6 point 1).
+var plannedRows = []string{"Yes", "No"}
 
-// launcherConfirmRows add Copy command when a newer launcher is known.
-var launcherConfirmRows = []string{"Update Orbit", removeCopy, "Cancel"}
+// launcherPlannedRows add Copy command when a newer launcher is known.
+var launcherPlannedRows = []string{"Yes", removeCopy, "No"}
 
 // launcherInstallURL is Orbit's launcher installer, the one place it is
 // written (#349).
@@ -137,20 +135,20 @@ func launcherInstallWords() []string {
 }
 
 // withLauncherUpdate hands the flow the newer launcher version the splash
-// knows, which adds the installer command to the confirm screen (#349).
+// knows, which adds the installer command to the confirmation (#349).
 func (m UpdateModel) withLauncherUpdate(version string) UpdateModel {
 	if version != "" {
 		m.launcherVersion = version
-		m.confirm = newMenu(launcherConfirmRows...)
+		m.planned = newMenu(launcherPlannedRows...)
 	}
 	return m
 }
 
-// launcherKnown says the confirm screen offers the launcher's command.
+// launcherKnown says the confirmation offers the launcher's command.
 func (m UpdateModel) launcherKnown() bool { return m.launcherVersion != "" }
 
 // launcherDeadEndLine leads the command on Update's dead ends (#354); the
-// confirm screen words it its own way.
+// confirmation words it its own way.
 const launcherDeadEndLine = "to update the launcher, copy and run"
 
 // writeLauncherOffer is the block Update's dead ends carry when a newer
@@ -197,7 +195,7 @@ func (m UpdateModel) deadEnd() menu {
 // copyLauncher is the Copy command row: the installer command to the
 // clipboard and the row reading copied; nothing else changes.
 func (m UpdateModel) copyLauncher() (UpdateModel, tea.Cmd) {
-	m.awaiting, m.copied = false, true
+	m.copied = true
 	w := io.Writer(os.Stdout)
 	if m.clipboard != nil {
 		w = m.clipboard
@@ -214,12 +212,11 @@ const updateOtherFolderBody = "Update here would act on that folder's Orbit, and
 
 // refuseOtherFolder turns the flow into the screen that names the folder
 // the container was started from (#316): a dead end, or with that folder
-// gone the offer to carry on from this one (#334). A held Enter is
-// dropped: it agreed to the confirmation the refusal replaced, so a
-// carry-on needs a fresh one.
+// gone the offer to carry on from this one (#334). A carry-on plans
+// afresh.
 func (m UpdateModel) refuseOtherFolder(mm deploy.Mismatch) UpdateModel {
 	m.recreate = false
-	m.state, m.refusal, m.carriedOn, m.awaiting = updateStateOtherFolder, newRunHereRefusal(mm), false, false
+	m.state, m.refusal, m.carriedOn, m.lateMismatch = updateStateOtherFolder, newRunHereRefusal(mm), false, nil
 	if m.launcherKnown() {
 		m.refusal = m.refusal.withLauncher()
 	}
@@ -237,15 +234,16 @@ func lateFolderRefusal(r runningResultMsg, targetDir string, carriedOn bool) boo
 }
 
 // carryOn is the row (#334): the flow goes on as from the container's own
-// folder, to the confirmation and its install-date lookup. It writes,
-// relabels and asks Docker nothing itself.
+// folder, to the plan run, which carries the same signal the apply run
+// will. It writes, relabels and asks Docker nothing itself.
 func (m UpdateModel) carryOn() (tea.Model, tea.Cmd) {
-	m.state, m.carriedOn, m.recreate = updateStateConfirm, true, true
-	return m, m.Init()
+	m.carriedOn, m.recreate = true, true
+	return m.startPlan()
 }
 
 // Outcome surfaces the flow's result to AppModel: back to the menu when
-// the person left on the first screen, otherwise the engine run's.
+// the person left on a screen that started nothing, nothing on the
+// confirmation and the dead end, otherwise the engine run's.
 func (m UpdateModel) Outcome() flowOutcome {
 	if m.leaveNote != "" {
 		return flowOutcome{LeaveNote: m.leaveNote}
@@ -253,102 +251,89 @@ func (m UpdateModel) Outcome() flowOutcome {
 	if m.left {
 		return backToMenu
 	}
+	if m.state != updateStatePlanning && m.state != updateStateRunning {
+		return flowOutcome{}
+	}
 	return outcomeOf(m.run)
 }
 
-// Init implements tea.Model. On the confirm screen it starts the
-// read-only install-date lookup, as RemoveModel.Init does, and the
-// release lookup when there is one.
+// startPlanMsg is Init's: the flow starts its plan run.
+type startPlanMsg struct{}
+
+// Init implements tea.Model: with a deployment and nothing refused, the
+// plan run starts (#375).
 func (m UpdateModel) Init() tea.Cmd {
-	if m.state != updateStateConfirm {
+	if m.state != updateStatePlanning || m.started {
 		return nil
 	}
-	return tea.Batch(installedAtCmd(m.lookupInstalledAt, m.deployment), m.targetCmd())
+	return func() tea.Msg { return startPlanMsg{} }
 }
 
-// targetMsg is the release lookup's answer.
-type targetMsg struct {
-	target release.Target
-	err    error
-}
-
-// targetCmd is the release lookup, nil with no seam or once answered.
-// The lookup bounds its own call (release.ResolveTarget).
-func (m UpdateModel) targetCmd() tea.Cmd { return targetLookupCmd(m.lookupTarget, m.targetKnown) }
-
-// targetLookupCmd is the release lookup as a command, shared with
-// Configure: nil with no seam or once answered.
-func targetLookupCmd(lookup func(context.Context) (release.Target, error), known bool) tea.Cmd {
-	if lookup == nil || known {
-		return nil
-	}
-	return func() tea.Msg {
-		target, err := lookup(context.Background())
-		return targetMsg{target: target, err: err}
-	}
-}
-
-// updateChecking is the working line under the confirm while Enter waits
-// for the release lookup.
-const updateChecking = "checking which Orbit release is current"
-
-// answerTarget takes the release lookup's answer. Only the confirm
-// screen takes it: once the run has started its pin is fixed, and a flow
-// that was left starts nothing. Installed newer than the target, or the
-// target itself, is a dead end, even for a held Enter; a held Enter starts the run on a known answer and is dropped
-// on an unknown one, so the next Enter runs unpinned.
-func (m UpdateModel) answerTarget(t targetMsg) (tea.Model, tea.Cmd) {
-	if m.state != updateStateConfirm || m.left {
-		return m, nil
-	}
-	m.target, m.targetErr, m.targetKnown = t.target, t.err, true
-	held := m.awaiting
-	m.awaiting = false
-	target := m.targetVersion()
-	switch {
-	case target != "" && target == m.installedVersion():
-		m.state = updateStateCurrent
-		return m, nil
-	case target != "" && release.NewerThan(m.installedVersion(), target):
-		m.state = updateStateNewer
-		return m, nil
-	}
-	if held && target != "" {
-		return m.startRun()
-	}
-	return m, nil
-}
-
-// targetVersion is the release the lookup named, "" while it has not
-// answered or could not say.
-func (m UpdateModel) targetVersion() string {
-	return namedTargetVersion(m.targetKnown, m.targetErr, m.target)
-}
-
-// pinnedTo pins the run to the release the screen named, when the lookup
-// said the run must be (#336). Update and Configure share it.
-func (r engineRun) pinnedTo(version string, pin bool) engineRun {
-	if version != "" && pin {
-		return r.withChannel(version)
-	}
+// withPlan makes the run an update's plan run (#375).
+func (r engineRun) withPlan() engineRun {
+	r.planOnly = true
 	return r
 }
 
-// namedTargetVersion is targetVersion's rule, shared with Configure.
-func namedTargetVersion(known bool, err error, t release.Target) string {
-	if !known || err != nil {
-		return ""
+// identityTitle adds the deployment's address to a console title; only
+// an address names it: without one, "deployment detected" adds nothing.
+func (m UpdateModel) identityTitle(title string) string {
+	if m.deployment != nil && m.deployment.AppURL != "" {
+		title += " — " + deploymentIdentity(m.deployment)
 	}
-	return t.Version
+	return title
 }
 
-// installedVersion is the deployment's recorded Orbit release, "" when
-// none is recorded. Only the confirm screen and its newer dead end ask,
-// and NewUpdateModel opens those only with a deployment.
-func (m UpdateModel) installedVersion() string { return m.deployment.Version }
+// startPlan starts the plan run in the console: Update, nothing else
+// (the person asked to update, and the pull is the update's first act).
+// The answers held from a previous plan stay with it (held, #375).
+func (m UpdateModel) startPlan() (tea.Model, tea.Cmd) {
+	m.run = newEngineRun(deploy.ActionUpdate, m.targetDir, m.identityTitle("Update"), m.version).
+		withSeams(m.seams).withSend(m.send).withPlan()
+	m.run.answers = m.held
+	if m.recreate {
+		m.run = m.run.withFolderMoved("recreate")
+	}
+	m.state, m.started, m.lateMismatch, m.copied = updateStatePlanning, true, nil, false
+	var cmd tea.Cmd
+	m.run, cmd = m.run.start(m.width, m.height)
+	return m, cmd
+}
 
-// Update implements tea.Model.
+// showPlan takes the plan run's plan: the refusal when a late answer named
+// another folder, the confirmation for an interrupted update (never
+// "already current", whatever its releases), the already-current dead end
+// when the plan names the installed release, otherwise the confirmation,
+// caret on Yes.
+func (m UpdateModel) showPlan() UpdateModel {
+	m.plan, m.held = m.run.plan, m.run.answers
+	switch {
+	case m.lateMismatch != nil:
+		m = m.refuseOtherFolder(*m.lateMismatch)
+	case m.plan.From == m.plan.To && !m.plan.Resume:
+		m.state, m.dead = updateStateCurrent, menu{}
+	default:
+		m.state = updateStatePlanned
+		m.planned.sel = 0
+	}
+	return m
+}
+
+// Update implements tea.Model. Once the flow is left or has ended, the
+// held answers are dropped: they can hold a secret, and nothing is left
+// to give them to (#375).
 func (m UpdateModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if u, ok := next.(UpdateModel); ok && (u.held != nil || u.run.answers != nil) {
+		if o := u.Outcome(); o.Done || o.WantsMenu || o.WantsRepair || o.LeaveNote != "" {
+			u.held, u.run.answers = nil, nil
+			return u, cmd
+		}
+	}
+	return next, cmd
+}
+
+func (m UpdateModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// See InstallModel.Update: neither message is consumed here, a resize
 	// arms no tick chain, and the engine run re-arms the one chain while
 	// it owns the screen.
@@ -358,38 +343,49 @@ func (m UpdateModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if _, ok := msg.(tickMsg); ok {
 		m.star = m.star.Advance()
-		m.frame = nextFrame(m.frame)
-		if m.state != updateStateRunning {
+		if !m.runOwnsScreen() {
 			return m, tick()
 		}
 	}
-
-	// The lookup may answer after the run has started; it is this
-	// model's message, never the engine run's.
-	if at, ok := msg.(installedAtMsg); ok {
-		m.installedAt = at.at
-		return m, nil
-	}
-	if t, ok := msg.(targetMsg); ok {
-		return m.answerTarget(t)
+	if _, ok := msg.(startPlanMsg); ok {
+		if m.state != updateStatePlanning || m.started {
+			return m, nil
+		}
+		return m.startPlan()
 	}
 
-	// The running check may answer after the flow has opened. Before the
-	// run starts, another folder's container turns the confirmation into
-	// the refusal; once it has, the installer's own refusal is the net.
+	// The running check may answer after the flow has opened. On the
+	// confirmation another folder's container turns it into the refusal,
+	// and while the plan is read the refusal waits to replace it; once
+	// the apply run has started, the installer's own refusal is the net.
 	// After carrying on, a folder still gone is what was carried past; one
 	// that is back refuses (#334). An answer for another folder is not
 	// this flow's.
 	if r, ok := msg.(runningResultMsg); ok {
-		if m.state == updateStateConfirm && lateFolderRefusal(r, m.targetDir, m.carriedOn) {
-			m = m.refuseOtherFolder(r.mismatch)
+		if lateFolderRefusal(r, m.targetDir, m.carriedOn) {
+			switch m.state {
+			case updateStatePlanned:
+				m = m.refuseOtherFolder(r.mismatch)
+			case updateStatePlanning:
+				mm := r.mismatch
+				m.lateMismatch = &mm
+			}
 		}
 		return m, nil
 	}
 
-	if m.state == updateStateRunning {
+	if m.runOwnsScreen() {
 		var cmd tea.Cmd
 		m.run, cmd = m.run.update(msg)
+		switch {
+		case m.state == updateStatePlanning && m.run.planReady && m.run.signalQuit:
+			// A signal while the plan was read: nobody is left to answer.
+			return m, tea.Quit
+		case m.state == updateStatePlanning && m.run.planReady:
+			return m.showPlan(), cmd
+		case m.run.replanWanted:
+			return m.startPlan()
+		}
 		return m, cmd
 	}
 
@@ -404,12 +400,18 @@ func (m UpdateModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// runOwnsScreen says an engine run, the plan's or the apply's, has the
+// screen and every message.
+func (m UpdateModel) runOwnsScreen() bool {
+	return (m.state == updateStatePlanning && m.started) || m.state == updateStateRunning
+}
+
 func (m UpdateModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if isCtrlC(msg) {
 		return m, tea.Quit
 	}
 	switch m.state {
-	case updateStateNotFound, updateStateNewer, updateStateCurrent:
+	case updateStateNotFound, updateStateCurrent:
 		// The dead end: its one row and Esc both go back to the menu,
 		// and no other key does anything (#228).
 		var chosen string
@@ -440,55 +442,39 @@ func (m UpdateModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.left = leave
 		return m, nil
-	case updateStateConfirm:
-		return m.handleConfirmKey(msg)
-	}
-	return m, nil
-}
-
-func (m UpdateModel) handleConfirmKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	var chosen string
-	var back bool
-	m.confirm, chosen, back = m.confirm.onScreen(msg)
-	switch {
-	case back, chosen == "Cancel":
-		m.left, m.awaiting = true, false
-	case chosen == removeCopy && m.launcherKnown():
-		return m.copyLauncher()
-	case chosen == "":
-		m.awaiting = false // a caret move drops a held Enter, as on Remove
-	case chosen == "Update Orbit":
-		if !m.targetKnown && m.lookupTarget != nil {
-			m.awaiting = true
-			return m, nil
+	case updateStatePlanned:
+		var chosen string
+		var back bool
+		m.planned, chosen, back = m.planned.onScreen(msg)
+		switch {
+		case back, chosen == "No":
+			m.left = true
+		case chosen == removeCopy && m.launcherKnown():
+			return m.copyLauncher()
+		case chosen == "Yes":
+			return m.startApply()
 		}
-		return m.startRun()
 	}
 	return m, nil
 }
 
-// startRun starts the update, from Enter or from the release lookup's
-// known answer to a held Enter, pinned to the target when the lookup
-// says the run must be.
-func (m UpdateModel) startRun() (tea.Model, tea.Cmd) {
-	m.state, m.awaiting = updateStateRunning, false
-	// The title keeps the plan named while it is applied: the release
-	// when the lookup named one, "Update" when it could not. Only an
-	// address names the deployment; without one, "deployment detected"
-	// adds nothing.
-	target := m.targetVersion()
-	title := "Update"
-	if target != "" {
-		title = "Update to " + shownVersion(target)
+// startApply is Yes: the update, its title naming the release (#336 answer
+// 18a). It is pinned to the plan's release, so install.sh verifies it,
+// only where install.sh would otherwise read the latest release
+// (release.PinsApply); with a manifest file or a channel of the person's
+// own, the environment is the launcher's unchanged. Its machine prompts are
+// answered from the held answers over its stdin (#375); nothing is handed in.
+func (m UpdateModel) startApply() (tea.Model, tea.Cmd) {
+	m.run = newEngineRun(deploy.ActionUpdate, m.targetDir, m.identityTitle("Update to "+shownVersion(m.plan.To)), m.version).
+		withSeams(m.seams).withSend(m.send)
+	if release.PinsApply(os.Getenv) {
+		m.run = m.run.withChannel(m.plan.To)
 	}
-	if m.deployment != nil && m.deployment.AppURL != "" {
-		title += " — " + deploymentIdentity(m.deployment)
-	}
-	m.run = newEngineRun(deploy.ActionUpdate, m.targetDir, title, m.version).withSeams(m.seams).withSend(m.send)
-	m.run = m.run.pinnedTo(target, m.target.Pin)
+	m.run.plan, m.run.answers, m.run.replan = m.plan, m.held, true
 	if m.recreate {
 		m.run = m.run.withFolderMoved("recreate")
 	}
+	m.state = updateStateRunning
 	var cmd tea.Cmd
 	m.run, cmd = m.run.start(m.width, m.height)
 	return m, cmd
@@ -505,8 +491,13 @@ func (m UpdateModel) view() string {
 	switch m.state {
 	case updateStateNotFound:
 		return m.viewNotFound()
-	case updateStateConfirm:
-		return m.viewConfirm()
+	case updateStatePlanning:
+		if !m.started {
+			return skyBlock(m.star, m.width, m.height, "")
+		}
+		return m.run.view(m.width, m.height)
+	case updateStatePlanned:
+		return m.viewPlanned()
 	case updateStateRunning:
 		return m.run.view(m.width, m.height)
 	case updateStateOtherFolder:
@@ -514,8 +505,6 @@ func (m UpdateModel) view() string {
 			m.refusal = m.refusal.withLauncher()
 		}
 		return m.refusal.view(m.star, m.width, m.height, updateOtherFolderBody)
-	case updateStateNewer:
-		return m.viewNewer()
 	case updateStateCurrent:
 		return m.viewCurrent()
 	}
@@ -535,47 +524,6 @@ func (m UpdateModel) viewNotFound() string {
 		"Install is the way to get into Orbit first.")
 }
 
-func (m UpdateModel) viewConfirm() string {
-	var b strings.Builder
-	writeHeader(&b, style.AccentText.Render(style.SymbolMark), m.confirmTitle())
-
-	prose := measure(m.width, proseWidth)
-	fmt.Fprintln(&b, style.Ink.Render(identityLine(m.deployment, m.installedAt, prose)))
-	if row := m.releaseRow(); row != "" {
-		writeWrappedIn(&b, style.MutedText, row, prose, textArea(m.width))
-	}
-	if image := m.deploymentImage(); image != "" {
-		fmt.Fprintln(&b, style.Tagline.Render(endCut(visibleText(image), prose)))
-	}
-	if row := m.scannerRow(); row != "" {
-		fmt.Fprintln(&b, style.Tagline.Render(endCut(row, prose)))
-	}
-	fmt.Fprintln(&b)
-	// Each line wraps on its own, as Remove's do (#271), but at the
-	// screen's edge rather than proseWidth: the second line is 60 cells
-	// and stays one row from 64 columns up, as it always has (#274).
-	edge := measure(m.width, m.width)
-	writeWrappedIn(&b, style.MutedText, "The update runs inside the mission console, right here.", edge, textArea(m.width))
-	writeWrappedIn(&b, style.MutedText, "Your existing configuration is preserved. Nothing is deleted.", edge, textArea(m.width))
-	fmt.Fprintln(&b)
-	if m.launcherKnown() {
-		// Wrapped and boxed as Remove's done screen is (#271, #277).
-		writeWrappedIn(&b, style.Tagline, "to update the launcher as well, copy and run", measure(m.width, proseWidth), textArea(m.width))
-		writeCommandBox(&b, wrapShellCommand(launcherInstallWords(), m.width-8))
-		fmt.Fprintln(&b)
-	}
-	confirm := m.confirm
-	if m.copied {
-		confirm = confirm.over([]string{updateConfirmRows[0], removeCopy + style.Separator + "copied", "Cancel"})
-	}
-	confirm.write(&b)
-	if m.awaiting {
-		fmt.Fprintln(&b)
-		b.WriteString(workingLine(m.frame, updateChecking, ""))
-	}
-	return skyBlock(m.star, m.width, m.height, b.String())
-}
-
 // scannerRow is the read-only fact that the scanner is off, read from the
 // record (#340); empty while it is on, the common case. Nothing on Update
 // changes it: the engine keeps the deployment's own setting.
@@ -591,54 +539,11 @@ func (m UpdateModel) scannerRow() string {
 // so every title fits in 48.
 func shownVersion(v string) string { return endCut(visibleText(v), 10) }
 
-// confirmTitle names the plan once the release is known: from the
-// installed release to the target, or just to the target when none is
-// recorded. Until then, and when the target cannot be read, it is the
-// title that already says what Update does.
-func (m UpdateModel) confirmTitle() string {
-	target := m.targetVersion()
-	if target == "" {
-		return "Pull the latest Orbit and update this deployment"
-	}
-	if installed := m.installedVersion(); installed != "" {
-		return "Update Orbit from " + shownVersion(installed) + " to " + shownVersion(target)
-	}
-	return "Update Orbit to " + shownVersion(target)
-}
-
-// releaseRow says what the title cannot: no recorded version, and a
-// release lookup that could not answer. Nothing while the lookup runs.
-func (m UpdateModel) releaseRow() string {
-	if !m.targetKnown {
-		return ""
-	}
-	installed := "Version not recorded"
-	if v := m.installedVersion(); v != "" {
-		installed = "On " + shownVersion(v)
-	}
-	switch {
-	case m.targetVersion() == "":
-		return installed + style.Separator + "current release couldn't be read"
-	case m.installedVersion() == "":
-		return installed
-	}
-	return ""
-}
-
-// viewNewer is the dead end for an installed Orbit newer than the
-// current release, in the no-deployment grammar: Orbit's installer
-// refuses to downgrade, so Update is not offered (#336).
-func (m UpdateModel) viewNewer() string {
-	return m.viewDeadEnd("This Orbit is newer than the current release",
-		shownVersion(m.installedVersion())+" is installed; the current stable release is "+shownVersion(m.targetVersion())+".",
-		"Orbit's installer doesn't downgrade.")
-}
-
-// viewCurrent is the dead end for an installed Orbit that is already the
-// current release, in viewNewer's grammar: there is nothing to update
-// to, and Repair is what checks or fixes a deployment (#336, owner 17b).
+// viewCurrent is the dead end for a plan whose release is the installed
+// one, in the no-deployment grammar: there is nothing to update to, and
+// Repair is what checks or fixes a deployment (#336, owner 17b).
 func (m UpdateModel) viewCurrent() string {
-	return m.viewDeadEnd("Orbit "+shownVersion(m.installedVersion())+" is already the current release",
+	return m.viewDeadEnd("Orbit "+shownVersion(m.plan.From)+" is already the current release",
 		"There is no newer release to update to.",
 		"To check or fix this deployment, use Repair.")
 }
@@ -661,15 +566,4 @@ func (m UpdateModel) viewDeadEnd(title string, rows ...string) string {
 	}
 	m.deadEnd().write(&b)
 	return skyBlock(m.star, m.width, m.height, b.String())
-}
-
-// deploymentImage is the deployment's image reference without its
-// digest pin — the digest is engine bookkeeping, not something a
-// person scans a confirmation screen for.
-func (m UpdateModel) deploymentImage() string {
-	if m.deployment == nil || m.deployment.Image == "" {
-		return ""
-	}
-	image, _, _ := strings.Cut(m.deployment.Image, "@")
-	return image
 }
