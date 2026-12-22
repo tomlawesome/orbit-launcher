@@ -13,8 +13,6 @@ import (
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
 )
 
-const scanner340UpdateRow = "virus scanner off by choice"
-
 func scanner340UpdateDeployment(scanMode string) *deploy.Deployment {
 	d := testDeployment()
 	d.ScanMode = scanMode
