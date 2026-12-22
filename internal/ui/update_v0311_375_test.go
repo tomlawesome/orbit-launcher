@@ -1102,3 +1102,67 @@ func TestUpdateV0311_AStopFromTheBackupPointIsStillHeld(t *testing.T) {
 		}
 	}
 }
+
+// A measuring event that arrives after the backup point does not end the
+// backup: the hold stays, so a stop cannot cut the backup short, and the
+// stage word stays Backing up.
+func TestUpdateV0311_ALateMeasuringEventDoesNotReleaseTheBackupHold(t *testing.T) {
+	for _, late := range []engine.EventMsg{backupChecking, backupWaiting378, backupMeasuring} {
+		t.Run(late.Event.State, func(t *testing.T) {
+			c := testConsole().observeEvent(backupChecking.Event).observeEvent(backupTaking.Event).observeEvent(late.Event)
+			if got := c.stageWord(); got != "Backing up" {
+				t.Errorf("stage word = %q, want Backing up", got)
+			}
+			r, s, _ := stopping378(t, planBase375, false, hostDone, backupChecking, backupTaking, late)
+			if st := flat(runScreen(r)); !strings.Contains(st, finishingBackup376) || !strings.Contains(st, backupDetail376) {
+				t.Errorf("the backup hold is not shown:\n%s", runScreen(r))
+			}
+			var cmd tea.Cmd
+			r, cmd = runUpdate(t, r, ctrlC())
+			if isQuit(cmd) || r.state != runStopping || closed(s.Done(), 200*time.Millisecond) {
+				t.Errorf("a second Ctrl-C ended the held backup")
+			}
+		})
+	}
+}
+
+// An apply run can be the one that finds the interrupted rollback: that
+// refusal changed nothing either, so it is the same screen, and the command
+// is never shown without what it costs.
+func TestUpdateV0311_AnApplyRunThatFindsAnInterruptedRollbackShowsTheLossToo(t *testing.T) {
+	finishRollback378(t, "", false)
+	for _, plan := range []string{planBase375, resumeLine375(resumeBackup375)} {
+		for cmd, warning := range map[string]string{finishCmd378: warnYes378, "./update.sh": warnNo378} {
+			r, s := updateRun378(t, 80, 30, plan, false, planCmdMsgs378(t, cmd, repairEvent78)...)
+			if !strings.Contains(flat(s), earlier378) || !strings.Contains(flat(s), stepRunThen378) {
+				t.Errorf("%s: the sentence or the step is missing:\n%s", cmd, s)
+			}
+			rows := rowsOf(s)
+			last := strings.Fields(warning)
+			warn, top := rowIndex375(rows, last[len(last)-1]), rowIndex375(rows, "╭")
+			if !strings.Contains(flat(s), warning) || top < 0 || warn < 0 || warn >= top {
+				t.Errorf("%s: want the warning above the box (warning %d, box %d):\n%s", cmd, warn, top, s)
+			}
+			if got := screenLabels(s); strings.Join(got, ",") != "Copy command,Update again,Menu,Exit" {
+				t.Errorf("%s: rows = %q, want Copy command, Update again, Menu, Exit", cmd, got)
+			}
+			if copied := groupBDecodeClip(t, lowsCPressEnterOnCopy(t, r, 80, 30)); copied != cmd {
+				t.Errorf("Copy command copied %q, want %q", copied, cmd)
+			}
+		}
+	}
+}
+
+// 5d with the command's own line lost: the step points at the installer's
+// lines, since there is no box to point at.
+func TestUpdateV0311_APlanRunRetryWhoseCommandWasLostStillSaysWhatToDo(t *testing.T) {
+	_, s := updateRun378(t, 80, 30, "", true,
+		parsedEvent(t, "phase=backup component=backup state=failed reason=failure action=retry elapsed=1s recovery=command"),
+		exit1("Orbit installer: the update can't start yet."))
+	if !strings.Contains(flat(s), cannotGo378) || !strings.Contains(flat(s), "do what the lines above say in a terminal, then choose Update again") {
+		t.Errorf("the sentence or the step is missing:\n%s", s)
+	}
+	if lowsCHasBox(s) || hasRow(s, "Copy command") {
+		t.Errorf("a box or a Copy row is shown with no command to copy:\n%s", s)
+	}
+}

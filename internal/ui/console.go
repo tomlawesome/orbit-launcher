@@ -134,8 +134,13 @@ const maxConsoleEntries = 200
 // observeEvent records a parsed engine event.
 func (c ConsoleModel) observeEvent(e engine.Event) ConsoleModel {
 	c.entries = appendEntry(c.entries, consoleEntry{isEvent: true, event: e})
-	c.measuring = e.Phase == engine.PhaseBackup && e.Reason == engine.ReasonBackupSpace
+	c.measuring = false
 	switch {
+	case backupSpaceUnderway(e):
+		// A late measuring event does not end a backup already under way.
+		c.measuring = !c.backing
+	case e.Phase == engine.PhaseBackup && e.Reason == engine.ReasonBackupSpace:
+		c.measuring, c.backing = true, false
 	case e.Phase == engine.PhaseBackup:
 		c.backing = e.State == engine.StateStarting || e.State == engine.StateRunning
 	case phaseIndex(e.Phase) >= 0:

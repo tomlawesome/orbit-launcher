@@ -822,8 +822,12 @@ func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
 		case engine.PhaseBackup:
 			// The hold starts with the backup itself: measuring the room
 			// (reason=backup-space) takes nothing and a stop ends it at once.
-			r.backingUp = (m.Event.State == engine.StateStarting || m.Event.State == engine.StateRunning) &&
-				m.Event.Reason != engine.ReasonBackupSpace
+			// A late non-terminal measuring event leaves a hold already
+			// begun alone; a terminal backup event ends it.
+			if !backupSpaceUnderway(m.Event) {
+				r.backingUp = (m.Event.State == engine.StateStarting || m.Event.State == engine.StateRunning) &&
+					m.Event.Reason != engine.ReasonBackupSpace
+			}
 		case engine.PhaseRollback:
 			switch m.Event.State {
 			case engine.StateRunning:
@@ -1351,8 +1355,9 @@ const (
 	// stoppedHandoffRefused is the strict mode's refusal of the terminal
 	// handoff.
 	stoppedHandoffRefused
-	// stoppedRollbackUnfinished is a plan run that found an earlier update's
-	// rollback interrupted: nothing changed, one command finishes it.
+	// stoppedRollbackUnfinished is an update that found an earlier update's
+	// rollback interrupted (a plan run, or an apply run that meets it): one
+	// command finishes it.
 	stoppedRollbackUnfinished
 )
 
@@ -1414,14 +1419,27 @@ const (
 	plainUpdateCommand    = "./update.sh"
 )
 
-// rollbackUnfinished says a plan run ended with an earlier update's
+// backupSpaceUnderway says a backup event is the installer measuring the
+// room and not over (any state but failed, blocked or completed).
+func backupSpaceUnderway(e engine.Event) bool {
+	if e.Phase != engine.PhaseBackup || e.Reason != engine.ReasonBackupSpace {
+		return false
+	}
+	switch e.State {
+	case engine.StateFailed, engine.StateBlocked, engine.StateCompleted:
+		return false
+	}
+	return true
+}
+
+// rollbackUnfinished says an update ended with an earlier update's
 // rollback interrupted: a terminal failure with action=repair and
 // recovery=command, no rollback line and no rollback event, whose command
 // is exactly one of the two above (never parsed, never the installer's
 // prose). restores says the command restores the backup. Anything else is
-// the plan run's other refusals.
+// the other refusals.
 func (r engineRun) rollbackUnfinished(e engine.Event) (restores, ok bool) {
-	if !r.planOnly || r.action != deploy.ActionUpdate || r.rollback != nil || r.rollbackSeen ||
+	if r.action != deploy.ActionUpdate || r.rollback != nil || r.rollbackSeen ||
 		e.Action != engine.ActionRepair || e.Recovery != engine.RecoveryHasCommand {
 		return false, false
 	}
@@ -1735,9 +1753,8 @@ func (r engineRun) nextSteps(kind stopKind) []string {
 			if r.recoveryCommand != "" {
 				return []string{runThen}
 			}
-			if kind == stoppedNotReady {
-				return []string{"do what the lines above say in a terminal, then choose Update again"}
-			}
+			// The command's line never arrived: the lines above say what to do.
+			return []string{"do what the lines above say in a terminal, then choose Update again"}
 		case r.resumedNothingPutBack(kind):
 			// The box's step replaces the first; the second stays, unless the
 			// person has said yes to a restore already.
