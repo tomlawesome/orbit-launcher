@@ -976,11 +976,14 @@ readme-picture:
         "${TTYD_SHA256}" /usr/local/bin/ttyd
       chmod +x /usr/local/bin/ttyd
   script:
+    # On a failure the committed pictures go, so the artifacts never offer an
+    # old picture as a new one.
     - |
       ORBIT_README_REVISION="$CI_COMMIT_SHORT_SHA" bash scripts/ci/run-unprivileged.sh \
         --keep docs/images/launcher-menu.png --keep docs/images/launcher-update.png \
         --keep test/visual/test-results \
-        -- scripts/readme-screenshot.sh "$README_PICTURE_VERSION"
+        -- scripts/readme-screenshot.sh "$README_PICTURE_VERSION" \
+        || { rm -f docs/images/launcher-menu.png docs/images/launcher-update.png; exit 1; }
   artifacts:
     name: readme-picture
     when: always
