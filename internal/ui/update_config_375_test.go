@@ -89,6 +89,8 @@ func fileLines375(path string) []string { return probeLines375(path) }
 // 1: both runs carry machine prompts.
 func TestUpdateConfig375_PlanAndApplyRunsBothCarryMachinePrompts(t *testing.T) {
 	sc := planFile375(planBase375)
+	// A line after the probe's, so the drive looks again before the sleep.
+	sc.apply = []string{"phase=host component=host state=running reason=host-tools action=check elapsed=1s"}
 	sc.hold = true
 	m, s, probe := startPlan375(t, 80, 26, sc, opts375{})
 	t.Cleanup(func() {

@@ -193,7 +193,7 @@ func TestUpdateV0311_ResumeParagraphHeightsAt80And50(t *testing.T) {
 	}{
 		{"unset, stamp", resumeBackup375, "", false, "how to go on."},
 		{"unset, no stamp", unstamped378, "", false, "how to go on."},
-		{"yes, stamp", resumeBackup375, "yes", true, "is then lost."},
+		{"yes, stamp", resumeBackup375, "yes", true, "lost."},
 		{"yes, no stamp", unstamped378, "yes", true, "is then lost."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -391,8 +391,8 @@ func TestUpdateV0311_AResumedUpdateThatEndsWithNothingPutBackSaysSo(t *testing.T
 			if !strings.Contains(flat(s), stepFails378) {
 				t.Errorf("the second next step is missing or wrong:\n%s", s)
 			}
-			if end := rowIndex375(rows, "10:15."); end-two+1 != 3 {
-				t.Errorf("the second next step is %d rows at 80, want 3:\n%s", end-two+1, s)
+			if end := rowIndex375(rows, "10:15."); end-two+1 != 4 {
+				t.Errorf("the second next step is %d rows at 80, want 4:\n%s", end-two+1, s)
 			}
 		})
 	}

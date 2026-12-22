@@ -206,8 +206,10 @@ func driveLoop[M tea.Model](t *testing.T, m M, cmd tea.Cmd, never []string, done
 			}
 		}
 		// Nothing follows the stream ending, so waiting for more would
-		// only spend the deadline above.
-		if _, ended := msg.(engineStreamEndedMsg); ended && more == nil && len(cmds) == 0 {
+		// only spend the deadline above. A drive with an end of its own
+		// goes on until it holds: the ended stream can be the run before
+		// (an update's plan run, still queued when the apply run starts).
+		if _, ended := msg.(engineStreamEndedMsg); ended && more == nil && len(cmds) == 0 && (done == nil || done(m)) {
 			return m
 		}
 		cmds = append(cmds, more)
