@@ -380,6 +380,36 @@ func TestReadTranscriptWithin(t *testing.T) {
 	}
 }
 
+// An empty status file is "not recorded yet" (the writer creates it, then
+// writes into it), as a missing one is (#391).
+func TestReadTranscriptWithin_EmptyStatusIsNotRecordedYet(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "t")
+	if err := os.WriteFile(out, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"", " \n\t\n"} {
+		if err := os.WriteFile(out+".status", []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readTranscript(out); err == nil || !strings.Contains(err.Error(), "exit status") {
+			t.Errorf("status %q read as %v, want the missing status named", body, err)
+		}
+	}
+	if err := os.WriteFile(out+".status", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		tmp := out + ".tmp"
+		_ = os.WriteFile(tmp, []byte("1\n"), 0o600)
+		_ = os.Rename(tmp, out+".status")
+	}()
+	tr, err := readTranscriptWithin(out, 5*time.Second)
+	if err != nil || tr.Status != "1" {
+		t.Fatalf("an empty status was not waited on: %+v, %v", tr, err)
+	}
+}
+
 func TestOnImage_MatchesRepoDigestsAndNeverTheOtherImage(t *testing.T) {
 	const newD, oldD = "sha256:" + "aa", "sha256:" + "bb"
 	cs := []appContainer{

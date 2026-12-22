@@ -124,6 +124,9 @@ func readTranscript(outPath string) (installerTranscript, error) {
 		return tr, fmt.Errorf("the installer's exit status was not recorded: %w (the installer had not finished)", err)
 	}
 	tr.Stdout, tr.Status = string(out), strings.TrimSpace(string(status))
+	if tr.Status == "" { // created but not yet written (#391)
+		return tr, errors.New("the installer's exit status was not recorded: its file is empty (the installer had not finished)")
+	}
 	if stderr, err := os.ReadFile(outPath + ".stderr"); err == nil { //nolint:gosec // G304: written beside it by the same wrapper
 		tr.Stderr = string(stderr)
 	}
