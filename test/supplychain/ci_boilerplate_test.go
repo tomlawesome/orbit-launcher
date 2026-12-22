@@ -2203,6 +2203,20 @@ var changedBy369 = []struct {
 	},
 }
 
+// changedBy389: visual compiles the launcher before the timed suite, so a
+// runner with no saved build cache is slower, not red.
+var changedBy389 = []struct {
+	jobs     []string
+	key      string
+	old, new string
+}{
+	{
+		jobs: []string{"visual"},
+		old:  `  -- bash -c 'npm ci && npx playwright test'`,
+		new:  `  -- bash -c 'npm ci && (cd ../.. && go build -o /dev/null ./cmd/orbit-launcher) && npx playwright test'`,
+	},
+}
+
 // What #368 changes on purpose: each release button checks CHANGELOG.md for
 // the version it computed (the shared .changelog_check functions, defined
 // first in the script), after computing it and before the tag check, and
@@ -2302,7 +2316,7 @@ sh scripts/ci/release-tag-check.sh "${RELEASE_TAG#v}" "$(git ls-remote --tags or
 const variableAddedBy183 = "FEDORA_IMAGE"
 
 // applyChangedOnPurpose rewrites one ce4b412 job's keys the way #216, then
-// #198, then #241, then #273, then #264, then #236, then #195, then #292, then #277, then #193, then #263, then the token review, then #183, then #300, then #298, then #301, then #303, then #307, then #306, then the second audit round, then #114, #113 and #359 do. Each rewrite for this job must
+// #198, then #241, then #273, then #264, then #236, then #195, then #292, then #277, then #193, then #263, then the token review, then #183, then #300, then #298, then #301, then #303, then #307, then #306, then the second audit round, then #114, #113, #359 and #389 do. Each rewrite for this job must
 // match exactly once; a key it names that the job lacks is a failure too (bar
 // the additions changedBy264 declares), so no entry can go unused.
 func applyChangedOnPurpose(t *testing.T, job string, keys map[string]string) {
@@ -2336,6 +2350,7 @@ func applyChangedOnPurpose(t *testing.T, job string, keys map[string]string) {
 	all = append(all, changedBy359...)
 	all = append(all, changedBy368...)
 	all = append(all, changedBy369...)
+	all = append(all, changedBy389...)
 	for _, r := range all {
 		applies := false
 		for _, j := range r.jobs {

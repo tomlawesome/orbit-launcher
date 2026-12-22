@@ -39,3 +39,7 @@ delete the heading.
 ## TestAppModel_MaintenanceRowOpensTheFlowAndEscComesBack (internal/ui)
 
 - 2026-12-07 · a15f6c4 · pipeline 6699 / fast · the 2 s wait for the splash menu timed out with only stars drawn; same internal/ui code passed in pipeline 6691
+
+## TestScreenWait_KeepsUpWithFastRepaints (test/internal/vtscreen)
+
+- 2026-12-22 · 80303ee plus a one-line change in another package · local, load average about 63 to 92 · a screen read took 17.7 ms on average against a 2.8 ms limit (#181's check); passed just before and 3 of 3 reruns

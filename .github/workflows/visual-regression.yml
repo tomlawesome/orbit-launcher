@@ -98,11 +98,13 @@ jobs:
       # GitLab's visual job does (#292); its results, where a failure's
       # screenshots and diffs go, come back for the upload below. The
       # config's only reporter is `list`, so there is no HTML report (#277).
+      # The launcher is compiled before the suite, outside the specs' 60 s
+      # setup limit, as on GitLab (#389).
       - name: Run visual regression tests
         run: |
           bash scripts/ci/run-unprivileged.sh --chdir test/visual \
             --keep test/visual/test-results \
-            -- bash -c 'npm ci && npx playwright test'
+            -- bash -c 'npm ci && (cd ../.. && go build -o /dev/null ./cmd/orbit-launcher) && npx playwright test'
 
       - name: Upload test results on failure
         if: failure()
