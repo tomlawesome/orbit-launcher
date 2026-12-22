@@ -65,9 +65,12 @@ and `docs/releasing.md`. Commit style: `CONTRIBUTING.md`.
 
 - Two legs, `live` (Ubuntu) and `live-fedora` (#183), from one `.live_leg`
   template; both must pass.
-- The update leg (#198) runs by default from the previous build ai/orbit's
-  latest `record_image` keeps in `.orbit-supply-chain/previous/` (#263), and
-  fails if there is none. `ORBIT_FIRST_RECORD_IMAGE_JOB` and
+- `live-prepare` reads Orbit's files by job ID (#392):
+  `scripts/ci/find-orbit-release-jobs.sh` finds the newest successful
+  `record_image` job on the pin's branch and the `sign_evidence` job of the
+  same pipeline, and stops if there is no such pair.
+- The update leg (#198) runs by default from the previous build that job keeps
+  in `.orbit-supply-chain/previous/` (#263), and fails if there is none. `ORBIT_FIRST_RECORD_IMAGE_JOB` and
   `ORBIT_FIRST_SIGN_EVIDENCE_JOB` on a hand-started pipeline override it: the
   job IDs of an earlier signed ai/orbit preview pipeline. Never give them a
   default. Its first install runs that release's own launcher, which
@@ -77,9 +80,9 @@ and `docs/releasing.md`. Commit style: `CONTRIBUTING.md`.
   the release updated to (#324): the job IDs of the preview being released, so
   Orbit's release acceptance can start the live legs against it. They are read
   and verified as the `ORBIT_FIRST_*` pair is, and `install.sh` is then fetched
-  from the commit the release's manifest names. Set `ORBIT_FIRST_*` with them:
-  the default earlier release is the predecessor of the branch's latest build.
-  Never give them a default.
+  from the commit the release's manifest names. The default earlier release is
+  then read from `previous/` of that `record_image` job. Never give them a
+  default.
 - The update leg also checks that data survives (#324): after its first install
   it seeds one household, item and document (row and stored file), and after
   the update reads them back, the app's reported version and `/api/health`.

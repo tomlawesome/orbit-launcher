@@ -36,10 +36,11 @@ func TestLiveUpdateLegGetsAVerifiedEarlierRelease(t *testing.T) {
 	}
 
 	for _, c := range []struct{ want, why string }{
-		{"/jobs/artifacts/${orbit_branch_path}/raw/.orbit-supply-chain/previous/orbit-release-manifest.json?job=record_image",
-			"read the previous build's manifest by branch from record_image by default (#263)"},
-		{"/jobs/artifacts/${orbit_branch_path}/raw/.orbit-supply-chain/previous/orbit-release-manifest.json.sig?job=record_image",
-			"read its signature from record_image too (#263)"},
+		// #392: by the record_image job's ID, not by branch.
+		{"}/artifacts/.orbit-supply-chain/previous/orbit-release-manifest.json\"",
+			"read the previous build's manifest from record_image's artifacts by default, by job ID (#263, #392)"},
+		{"}/artifacts/.orbit-supply-chain/previous/orbit-release-manifest.json.sig\"",
+			"read its signature from record_image too, by job ID (#263, #392)"},
 		{`echo "update leg: previous build ${first_version} ${first_digest} from previous/"`,
 			"say which predecessor it installed, in a line a watcher can grep (#263)"},
 		{`echo "update leg: previous build from job IDs ${first_record}/${first_sign}"`,
