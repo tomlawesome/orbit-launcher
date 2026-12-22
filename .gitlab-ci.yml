@@ -937,10 +937,12 @@ visual:
     # unprivileged user over a copy it owns (#292); its results, where a
     # failure's screenshots and diffs go, come back for the artifacts below.
     # The config's only reporter is `list`, so there is no HTML report (#277).
+    # The launcher is compiled once before the suite: with no saved cache the
+    # specs' own builds took longer than their 60 s setup limit (#389).
     - |
       bash scripts/ci/run-unprivileged.sh --chdir test/visual \
         --keep test/visual/test-results \
-        -- bash -c 'npm ci && npx playwright test'
+        -- bash -c 'npm ci && (cd ../.. && go build -o /dev/null ./cmd/orbit-launcher) && npx playwright test'
   artifacts:
     name: playwright-report
     when: on_failure
