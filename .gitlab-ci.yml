@@ -1220,8 +1220,9 @@ live-prepare:
         mkdir -p .live/orbit/scripts/ci .live/orbit/release
         fetch_orbit_file scripts/ci/verify-release-manifest.sh verify-release-manifest.sh .live/orbit/scripts/ci
         fetch_orbit_file scripts/ci/ensure-cosign.sh ensure-cosign.sh .live/orbit/scripts/ci
+        fetch_orbit_file scripts/ci/lib-trusted-key.sh lib-trusted-key.sh .live/orbit/scripts/ci
         fetch_orbit_file cosign.pub cosign.pub .live/orbit
-        for script in verify-release-manifest.sh ensure-cosign.sh; do
+        for script in verify-release-manifest.sh ensure-cosign.sh lib-trusted-key.sh; do
           head -1 ".live/orbit/scripts/ci/$script" | grep -q '^#!' || { echo "ai/orbit did not return a script for scripts/ci/$script at ${orbit_at}"; exit 1; }
         done
         head -1 .live/orbit/cosign.pub | grep -qx -e '-----BEGIN PUBLIC KEY-----' || { echo "ai/orbit did not return a public key for cosign.pub at ${orbit_at}"; exit 1; }
@@ -1273,8 +1274,9 @@ live-prepare:
         fi
         jq -e . .live/orbit/release/orbit-release-manifest.json > /dev/null || { echo "the record_image artifact from ${current_from} is not a JSON release manifest"; exit 1; }
         [ -s .live/orbit/release/orbit-release-manifest.json.sig ] || { echo "the sign_evidence artifact from ${current_from} is an empty signature"; exit 1; }
-        COSIGN_PUBLIC_KEY="$CI_PROJECT_DIR/.live/orbit/cosign.pub" \
-          env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u ORBIT_REGISTRY_USER -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u RELEASE_READINESS_TOKEN \
+        # The verifier trusts the cosign.pub fetched above and refuses to run if
+        # COSIGN_PUBLIC_KEY is set at all, so neither run sets it (#390).
+        env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u ORBIT_REGISTRY_USER -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u RELEASE_READINESS_TOKEN \
           bash .live/orbit/scripts/ci/verify-release-manifest.sh "$CI_PROJECT_DIR/.live/orbit/release/orbit-release-manifest.json" \
           || { echo "the preview release manifest from ${current_from} failed verification; nothing is installed from it (#194)"; exit 1; }
         # install.sh comes from the pinned commit (#193), the manifest from
@@ -1361,8 +1363,7 @@ live-prepare:
         fi
         jq -e . "$first_dir/orbit-release-manifest.json" > /dev/null || { echo "${first_from} did not return a JSON release manifest (#198)"; exit 1; }
         [ -s "$first_dir/orbit-release-manifest.json.sig" ] || { echo "${first_from} returned an empty signature (#198)"; exit 1; }
-        COSIGN_PUBLIC_KEY="$CI_PROJECT_DIR/.live/orbit/cosign.pub" \
-          env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u ORBIT_REGISTRY_USER -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u RELEASE_READINESS_TOKEN \
+        env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u ORBIT_REGISTRY_USER -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u RELEASE_READINESS_TOKEN \
           bash .live/orbit/scripts/ci/verify-release-manifest.sh "$CI_PROJECT_DIR/$first_dir/orbit-release-manifest.json" \
           || { echo "the earlier release manifest from ${first_from} failed verification; nothing is installed from it (#198)"; exit 1; }
         jq -e '.channel == "preview"' "$first_dir/orbit-release-manifest.json" > /dev/null \
