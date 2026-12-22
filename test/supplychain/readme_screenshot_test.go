@@ -119,3 +119,79 @@ func TestReadmeScreenshotTakesTheUpdatePicture(t *testing.T) {
 		t.Errorf("the stub installer must print an `update plan` line")
 	}
 }
+
+// #388: the `readme-picture` job takes the pictures in CI, so ttyd is not
+// installed on the shared host. A hand-started job; it pushes nothing.
+func TestReadmePictureJobRunsOnlyWhenAskedFor(t *testing.T) {
+	doc := loadCI(t, readRepoFile(t, ".gitlab-ci.yml"))
+	eff, err := doc.effectiveJob("readme-picture")
+	if err != nil {
+		t.Fatalf("the `readme-picture` job must exist: %v", err)
+	}
+	if st, _ := scalarOf(&yamlNode{kind: 'm', vals: eff.Keys}, "stage"); st != "acceptance" {
+		t.Errorf("`readme-picture` must be in stage acceptance, got %q", st)
+	}
+	for _, src := range []string{"web", "api"} {
+		vars := pushVars("dev")
+		vars["CI_PIPELINE_SOURCE"] = src
+		assertAbsent(t, pipelineFor(t, doc, vars, false), "readme-picture")
+		vars["README_PICTURE_VERSION"] = "v0.4.9"
+		assertPresent(t, pipelineFor(t, doc, vars, false), "readme-picture")
+	}
+	for _, changes := range []bool{false, true} {
+		for name, vars := range map[string]ciVars{
+			"merge_request_event": mrVars("feature", "dev"),
+			"push":                pushVars("dev"),
+			"schedule":            {"CI_PIPELINE_SOURCE": "schedule", "CI_PROJECT_PATH": "ai/orbit-launcher", "CI_DEFAULT_BRANCH": "dev"},
+		} {
+			vars["README_PICTURE_VERSION"] = "v0.4.9"
+			assertAbsent(t, pipelineFor(t, doc, vars, changes), "readme-picture")
+			_ = name
+		}
+	}
+}
+
+func TestReadmePictureJobRunsTheScriptTheSafeWay(t *testing.T) {
+	doc := loadCI(t, readRepoFile(t, ".gitlab-ci.yml"))
+	eff, err := doc.effectiveJob("readme-picture")
+	if err != nil {
+		t.Fatalf("the `readme-picture` job must exist: %v", err)
+	}
+	vis, err := doc.effectiveJob("visual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eff.Keys["image"] == nil || eff.Keys["image"].dump() != vis.Keys["image"].dump() {
+		t.Errorf("`readme-picture` must use the same image as `visual`")
+	}
+	for _, want := range []string{
+		"unset CI_JOB_TOKEN", "fetch-verified.sh", "${TTYD_SHA256}",
+		"scripts/ci/run-unprivileged.sh", "scripts/readme-screenshot.sh", `"$README_PICTURE_VERSION"`,
+	} {
+		if !strings.Contains(eff.Script, want) {
+			t.Errorf("the `readme-picture` job script must contain %q", want)
+		}
+	}
+	for _, l := range strings.Split(eff.Script, "\n") {
+		if strings.Contains(l, "git push") || strings.Contains(l, "git commit") {
+			t.Errorf("`readme-picture` must push and commit nothing; line: %s", l)
+		}
+	}
+	art := eff.Keys["artifacts"]
+	if art == nil {
+		t.Fatal("`readme-picture` must keep the pictures as artifacts")
+	}
+	paths, _ := art.find("paths")
+	text := ""
+	if paths != nil {
+		text = paths.dump()
+	}
+	for _, f := range []string{"launcher-menu.png", "launcher-update.png"} {
+		if !strings.Contains(text, f) && !strings.Contains(text, "docs/images/") {
+			t.Errorf("artifacts must keep docs/images/%s (or the folder); paths: %s", f, text)
+		}
+	}
+	if exp, _ := scalarOf(art, "expire_in"); exp != "14 days" {
+		t.Errorf("artifacts must expire in 14 days, got %q", exp)
+	}
+}

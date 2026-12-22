@@ -950,6 +950,46 @@ visual:
       - test/visual/test-results/
     expire_in: 14 days
 
+# Takes the README's pictures (#388) for a person or an agent to look at and
+# commit; it pushes nothing. Only on a pipeline started from the web or the API
+# with README_PICTURE_VERSION set to the version about to be released, e.g.
+# v0.4.9 (docs/releasing.md). It runs what `visual` runs on, the same way.
+readme-picture:
+  stage: acceptance
+  image:
+    <<: *pull_if_not_present
+    name: $PLAYWRIGHT_IMAGE
+  extends: .go_cache
+  timeout: 15m
+  needs: []
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.catchup-check, job_rule]
+    - !reference [.batch-intake, job_rule]
+    - if: $README_PICTURE_VERSION && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
+  before_script:
+    - *drop_job_credentials
+    - *go_tarball
+    - |
+      bash scripts/ci/fetch-verified.sh \
+        "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+        "${TTYD_SHA256}" /usr/local/bin/ttyd
+      chmod +x /usr/local/bin/ttyd
+  script:
+    - |
+      ORBIT_README_REVISION="$CI_COMMIT_SHORT_SHA" bash scripts/ci/run-unprivileged.sh \
+        --keep docs/images/launcher-menu.png --keep docs/images/launcher-update.png \
+        --keep test/visual/test-results \
+        -- scripts/readme-screenshot.sh "$README_PICTURE_VERSION"
+  artifacts:
+    name: readme-picture
+    when: always
+    paths:
+      - docs/images/launcher-menu.png
+      - docs/images/launcher-update.png
+      - test/visual/test-results/
+    expire_in: 14 days
+
 # live-install-test.yml: the real install, end to end, building orbit-launcher
 # fresh from this commit. Opt-in, as on GitHub -- the `run-live-matrix` label
 # on the merge request, or RUN_LIVE=true on a pipeline started by hand -- since

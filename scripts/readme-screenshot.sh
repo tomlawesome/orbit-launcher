@@ -36,7 +36,14 @@ update_dir="${ORBIT_README_UPDATE_DIR:-/tmp/orbit}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-[[ -z "$(git -C "$root" status --porcelain)" ]] || fail "the working tree is dirty; commit or stash first so the revision is true"
+# CI runs this in a copy without .git and names the commit itself (#388).
+revision="${ORBIT_README_REVISION:-}"
+if [[ -n "$revision" ]]; then
+  [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || fail "ORBIT_README_REVISION '$revision' is not a commit"
+else
+  [[ -z "$(git -C "$root" status --porcelain)" ]] || fail "the working tree is dirty; commit or stash first so the revision is true"
+  revision="$(git -C "$root" rev-parse --short HEAD)"
+fi
 
 ttyd_line="$(ttyd --version 2>&1 | head -n 1 || true)"
 [[ "$ttyd_line" =~ ^ttyd\ version\ 1\.7\.7(-.*)?$ ]] || fail "ttyd 1.7.7 is required (got '${ttyd_line:-nothing}')"
@@ -45,7 +52,6 @@ if [[ "$mode" != menu && -e "$update_dir" ]]; then
   fail "$update_dir already exists; the update picture needs it absent (set ORBIT_README_UPDATE_DIR to another folder)"
 fi
 
-revision="$(git -C "$root" rev-parse --short HEAD)"
 mapfile -t build_args < <("$root/scripts/release-ldflags.sh" "$version" "$revision")
 
 work="$(mktemp -d)"
