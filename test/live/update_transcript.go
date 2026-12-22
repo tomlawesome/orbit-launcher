@@ -115,16 +115,16 @@ type installerTranscript struct {
 // finished, which must not read as "the installer printed nothing".
 func readTranscript(outPath string) (installerTranscript, error) {
 	var tr installerTranscript
-	out, err := os.ReadFile(outPath)
+	out, err := os.ReadFile(outPath) //nolint:gosec // G304: the transcript the test's own wrapper wrote
 	if err != nil {
 		return tr, fmt.Errorf("the installer transcript is missing: %w (the launcher did not run the wrapper, or it was killed first)", err)
 	}
-	status, err := os.ReadFile(outPath + ".status")
+	status, err := os.ReadFile(outPath + ".status") //nolint:gosec // G304: written beside it by the same wrapper
 	if err != nil {
 		return tr, fmt.Errorf("the installer's exit status was not recorded: %w (the installer had not finished)", err)
 	}
 	tr.Stdout, tr.Status = string(out), strings.TrimSpace(string(status))
-	if stderr, err := os.ReadFile(outPath + ".stderr"); err == nil {
+	if stderr, err := os.ReadFile(outPath + ".stderr"); err == nil { //nolint:gosec // G304: written beside it by the same wrapper
 		tr.Stderr = string(stderr)
 	}
 	return tr, nil
@@ -327,7 +327,7 @@ func snapshotFiles(root string, rels ...string) (map[string]string, error) {
 			}
 			snap[filepath.ToSlash(rel)] = "link:" + target
 		case d.Type().IsRegular():
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) //nolint:gosec // G304: a regular file inside the test's own deployment folder
 			if err != nil {
 				return err
 			}
