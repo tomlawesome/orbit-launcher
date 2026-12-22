@@ -296,8 +296,6 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		fqdn := strings.TrimPrefix(appURL, "https://")
 		session.mustSoonScreen("Install", fqdn)
 		session.choose("Update")
-		session.mustSoon("Pull the latest Orbit and update this deployment")
-		session.send("\r") // Update Orbit, selected by default
 		confirmUpdate(t, session)
 
 		// The update ends on a stopped screen, never the success screen.
@@ -365,8 +363,6 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		// Chosen by digit, for the caret race removeAndAssertCleanup explains.
 		session.mustSoonScreen("Install", fqdn)
 		session.choose("Update")
-		session.mustSoon("Pull the latest Orbit and update this deployment")
-		session.send("\r") // Update Orbit, selected by default
 		if _, err := session.expectWithinBudget("expected the mission console", session.screenBudget, vtscreen.ContainsAny(
 			"Contacting the engine", "ORBIT · Update", "How will people sign in?", "OIDC client secret", "Update stopped")); err != nil {
 			t.Fatalf("expected the mission console: %v", err)

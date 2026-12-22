@@ -53,8 +53,6 @@ func TestLive_UpdateExistingDeployment(t *testing.T) {
 	fqdn := strings.TrimPrefix(strings.TrimPrefix(in.AppURL, "https://"), "http://")
 	session.mustSoonScreen("Install", fqdn)
 	session.choose("Update")
-	session.mustSoon("Pull the latest Orbit and update this deployment")
-	session.send("\r") // Update Orbit, selected by default
 	if _, err := session.expectWithinBudget("expected the mission console", session.screenBudget, vtscreen.ContainsAny(
 		"Contacting the engine", "ORBIT · Update", "How will people sign in?", "OIDC client secret", "Update stopped")); err != nil {
 		t.Fatalf("expected the mission console: %v", err)
