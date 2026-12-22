@@ -78,3 +78,44 @@ func TestReleasingDocNamesReadmeScreenshotScript(t *testing.T) {
 		t.Errorf("docs/releasing.md must name scripts/readme-screenshot.sh in the release steps")
 	}
 }
+
+// ttyd serves a writable terminal: every place the visual tests spawn it must
+// bind loopback only (`-i`, `lo`), never every interface.
+func TestVisualTtydBindsLoopbackOnly(t *testing.T) {
+	for _, f := range []string{"test/visual/lib/terminal.ts", "test/visual/tests/stopped.spec.ts"} {
+		src := readRepoFile(t, f)
+		i := strings.Index(src, `spawn("ttyd"`)
+		if i < 0 {
+			t.Errorf("%s no longer spawns ttyd; update this check", f)
+			continue
+		}
+		call := src[i:]
+		if j := strings.Index(call, "{\n"); j > 0 {
+			call = call[:j]
+		}
+		if !strings.Contains(call, `"-i", "lo"`) {
+			t.Errorf(`%s spawns ttyd without "-i", "lo" (loopback only)`, f)
+		}
+	}
+}
+
+// #388: the script retakes the update picture too, from the stub installer
+// and the second capture in the spec, and refuses a folder that exists.
+func TestReadmeScreenshotTakesTheUpdatePicture(t *testing.T) {
+	shot := readRepoFile(t, "scripts/readme-screenshot.sh")
+	for _, want := range []string{"launcher-update.png", "ORBIT_README_UPDATE_OUT", "already exists"} {
+		if !strings.Contains(shot, want) {
+			t.Errorf("scripts/readme-screenshot.sh lacks %q", want)
+		}
+	}
+	spec := readRepoFile(t, "test/visual/tests/readme-screenshot.spec.ts")
+	for _, want := range []string{"ORBIT_README_UPDATE_OUT", "install-plan.sh", "ORBIT_LAUNCHER_INSTALL_SCRIPT_PATH"} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("the readme-screenshot spec lacks %q", want)
+		}
+	}
+	stub := readRepoFile(t, "test/visual/fixtures/install-plan.sh")
+	if !strings.Contains(stub, "update plan folder=") {
+		t.Errorf("the stub installer must print an `update plan` line")
+	}
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 # Tests scripts/readme-screenshot.sh, which retakes docs/images/launcher-menu.png
-# (#373). Only the refusals are run here; a real capture needs ttyd, Chromium
+# (#373) and launcher-update.png (#388). Only the refusals are run here; a real capture needs ttyd, Chromium
 # and a Go build, so every tool the script would reach for is a fake on PATH
 # that records its call. A refusal must happen before any of them is called.
 #
@@ -109,4 +109,25 @@ refused() {
   shoot v1.2.3
   refused
   [[ "$stderr" == *1.7.7* ]]
+}
+
+@test "an unknown mode is refused" {
+  shoot v1.2.3 pictures
+  refused
+  [[ "$stderr" == *mode* ]]
+}
+
+@test "an update folder that already exists is refused, and left alone (#388)" {
+  mkdir -p "$work/taken"
+  echo mine > "$work/taken/file"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_UPDATE_DIR="$work/taken" bash "$script" v1.2.3 update
+  refused
+  [[ "$stderr" == *"already exists"* ]]
+  [ "$(cat "$work/taken/file")" = mine ]
+}
+
+@test "the menu-only mode does not mind an existing update folder" {
+  mkdir -p "$work/taken"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_UPDATE_DIR="$work/taken" bash "$script" v1.2.3 menu
+  [[ "$stderr" != *"already exists"* ]]
 }
