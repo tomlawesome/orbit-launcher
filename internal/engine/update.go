@@ -245,7 +245,7 @@ func ParseUpdateBackup(line string) (b UpdateBackup, ok bool, err error) {
 
 // ParseUpdateRollback parses `update rollback …`: all five fields are
 // required; result complete|incomplete, files restored|kept, containers
-// previous|stopped, data restored|unchanged|interrupted, backup a
+// previous|stopped|unknown, data restored|unchanged|interrupted, backup a
 // decoded path. Same ok/err contract as ParseUpdatePlan.
 func ParseUpdateRollback(line string) (r UpdateRollback, ok bool, err error) {
 	f, ok, err := updateFields(line, "rollback")
@@ -263,7 +263,7 @@ func ParseUpdateRollback(line string) (r UpdateRollback, ok bool, err error) {
 	}{
 		{"result", &got.Result, []string{"complete", "incomplete"}},
 		{"files", &got.Files, []string{"restored", "kept"}},
-		{"containers", &got.Containers, []string{"previous", "stopped"}},
+		{"containers", &got.Containers, []string{"previous", "stopped", "unknown"}},
 		{"data", &got.Data, []string{"restored", "unchanged", "interrupted"}},
 	} {
 		if *t.dst, err = oneOf(t.key, f[t.key], t.allowed...); err != nil {

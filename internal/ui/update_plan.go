@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -34,10 +35,39 @@ type planRow struct {
 // planParagraph is what a fresh update does, upstream's words.
 const planParagraph = "Orbit stops for a few minutes while a backup is taken and checked, then starts on the new version. If the new version is not healthy within five minutes, the update puts the old version back, with your settings and data as they were."
 
-// resumeParagraph is what a resumed update does, upstream's words with
-// the release substituted.
-func resumeParagraph(to string) string {
-	return "An earlier update to " + to + " was interrupted. This carries on from where it stopped. No new backup is taken: the one above was taken and checked before that update changed anything. If the new version is not healthy within five minutes, the update puts the old version back, with your settings and data as they were when that backup was taken."
+// finishRollbackEnv is the installer's own variable: set to exactly "yes",
+// it restores an earlier run's backup without asking (orbit
+// docs/engine-events.md, "Finishing an interrupted rollback"). The
+// launcher never sets or removes it; the installer inherits the launcher's.
+const finishRollbackEnv = "ORBIT_FINISH_ROLLBACK"
+
+// finishRollbackSet says the variable is exactly "yes": any other value is
+// unset, as the installer reads it.
+func finishRollbackSet(getenv func(string) string) bool { return getenv(finishRollbackEnv) == "yes" }
+
+// backupTaken is when a backup was taken as a screen shows it, "" for a
+// name that carries no stamp.
+func backupTaken(backup string) string {
+	if t, ok := backupStamp(backup); ok {
+		return t.Format("2 January 2006, 15:04")
+	}
+	return ""
+}
+
+// resumeParagraph is what a resumed update does: upstream's words with
+// the release substituted, ending by what a failure or a stop does to the
+// backup, which v0.3.11 restores only when told to (ORBIT_FINISH_ROLLBACK).
+// taken is backupTaken's time, "" when the name has none.
+func resumeParagraph(to, taken string, yes bool) string {
+	after := "since it was taken"
+	if taken != "" {
+		after = "after " + taken
+	}
+	start := "An earlier update to " + to + " was interrupted. This carries on from where it stopped. No new backup is taken: the one above was taken and checked before that update changed anything. "
+	if yes {
+		return start + finishRollbackEnv + "=yes is set: if this run fails or is stopped, that backup may be restored without asking, and anything Orbit stored " + after + " is then lost."
+	}
+	return start + "If this run fails or is stopped, that backup is not restored: anything Orbit stored " + after + " would be lost. The next screen says how to go on."
 }
 
 const (
@@ -62,23 +92,31 @@ func shortDigest(d string) string {
 	return endCut(visibleText(d), 20)
 }
 
-// humanBytes is a byte count in decimal units: one decimal under 10, none
-// from 10 ("about" is in the words, so no rounding note).
-func humanBytes(n int64) string {
-	units := []string{"B", "kB", "MB", "GB", "TB"}
-	v, i := float64(n), 0
-	for v >= 1000 && i < len(units)-1 {
-		v /= 1000
-		i++
+// sizeWords is a byte count as install.sh's human_size reads it (so one
+// figure never shows as two): binary units labelled MB and GB, one decimal,
+// GB from 1024.0 MB, rounded up or, with down, down to the tenth. Whole
+// numbers only: the plan's figures go up to 999999999999999999, so n*10
+// would overflow.
+func sizeWords(n int64, down bool) string {
+	var up int64 = 1
+	if down {
+		up = 0
 	}
-	switch {
-	case i == 0:
-		return fmt.Sprintf("%d B", n)
-	case v < 10:
-		return fmt.Sprintf("%.1f %s", v, units[i])
+	tenths := func(unit int64) int64 { return n/unit*10 + (n%unit*10+up*(unit-1))/unit }
+	const mb, gb = 1 << 20, 1 << 30
+	label, t := "MB", tenths(mb)
+	if t >= 10240 {
+		label, t = "GB", tenths(gb)
 	}
-	return fmt.Sprintf("%.0f %s", v, units[i])
+	return fmt.Sprintf("%d.%d %s", t/10, t%10, label)
 }
+
+// needsBytes is a figure the update needs, rounded up to the tenth.
+func needsBytes(n int64) string { return sizeWords(n, false) }
+
+// freeBytes is a figure that is free, rounded down to the tenth, so a
+// refusal never reads "1.2 GB needed, 1.2 GB free".
+func freeBytes(n int64) string { return sizeWords(n, true) }
 
 var backupStampName = regexp.MustCompile(`orbit-(\d{8}-\d{6})\.tar$`)
 
@@ -125,10 +163,10 @@ func updatePlanRows(p engine.UpdatePlan) []planRow {
 	backup := planRow{label: "Backup to", value: visibleText(filepath.Clean(p.BackupDir)), valueInk: style.Ink}
 	var figures []string
 	if p.NeedsKnown {
-		figures = append(figures, "needs about "+humanBytes(p.Needs))
+		figures = append(figures, "needs about "+needsBytes(p.Needs))
 	}
 	if p.FreeKnown {
-		figures = append(figures, humanBytes(p.Free)+" free")
+		figures = append(figures, freeBytes(p.Free)+" free")
 	}
 	if len(figures) > 0 {
 		backup.detail = "(" + strings.Join(figures, "; ") + ")"
@@ -136,10 +174,30 @@ func updatePlanRows(p engine.UpdatePlan) []planRow {
 	return append(rows, backup)
 }
 
+// detailRows is a detail on rows of its own, at most room cells wide: whole
+// when it fits, else broken after each "; " that does not, so a figure is
+// never cut. A piece still too wide is cut at its end.
+func detailRows(detail string, room int) []string {
+	var rows []string
+	cur := ""
+	for _, part := range strings.SplitAfter(detail, "; ") {
+		if cur != "" && lipgloss.Width(strings.TrimRight(cur+part, " ")) > room {
+			rows = append(rows, strings.TrimRight(cur, " "))
+			cur = ""
+		}
+		cur += part
+	}
+	rows = append(rows, strings.TrimRight(cur, " "))
+	for i := range rows {
+		rows[i] = endCut(rows[i], room)
+	}
+	return rows
+}
+
 // planBlock lays the rows out as one block at most edge cells wide: the
 // label padded to the label column, the value, two spaces, the detail. A
-// row that does not fit puts its detail on a row of its own at the value
-// column, and a value wider than its room is cut from the start, so a
+// row that does not fit puts its detail on rows of its own at the value
+// column (detailRows), and a value wider than its room is cut from the start, so a
 // path's last components read. Every row is padded to the widest, so the
 // block centres as one unit and its columns align.
 func planBlock(rows []planRow, edge int) []string {
@@ -160,8 +218,9 @@ func planBlock(rows []planRow, edge int) []string {
 		}
 		lines = append(lines, line{label + r.valueInk.Render(value), one})
 		if r.detail != "" {
-			detail := endCut(r.detail, room)
-			lines = append(lines, line{pad(planLabelWidth) + style.MutedText.Render(detail), planLabelWidth + lipgloss.Width(detail)})
+			for _, detail := range detailRows(r.detail, room) {
+				lines = append(lines, line{pad(planLabelWidth) + style.MutedText.Render(detail), planLabelWidth + lipgloss.Width(detail)})
+			}
 		}
 	}
 	widest := 0
@@ -184,7 +243,7 @@ func rollbackRoomLine(p engine.UpdatePlan) string {
 		return ""
 	}
 	if p.RollbackNeedsKnown && p.FreeKnown && p.RollbackNeeds > p.Free {
-		return fmt.Sprintf(rollbackRoomFigure, humanBytes(p.RollbackNeeds-p.Free))
+		return fmt.Sprintf(rollbackRoomFigure, needsBytes(p.RollbackNeeds-p.Free))
 	}
 	return rollbackRoomNoFigure
 }
@@ -212,7 +271,7 @@ func (m UpdateModel) viewPlanned() string {
 
 	paragraph, question := planParagraph, "Start the update?"
 	if resumes(p) {
-		paragraph, question = resumeParagraph(shownVersion(p.To)), "Carry on with the update?"
+		paragraph, question = resumeParagraph(shownVersion(p.To), backupTaken(p.Backup), finishRollbackSet(os.Getenv)), "Carry on with the update?"
 	}
 	// At the screen's edge, as the confirmation's prose always wrapped (#274).
 	writeWrappedIn(&para, style.MutedText, paragraph, measure(m.width, m.width), edge)

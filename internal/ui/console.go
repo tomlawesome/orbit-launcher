@@ -93,6 +93,11 @@ type ConsoleModel struct {
 	// from it, not from the bar's index: the apply run's engine may have
 	// reported later phases during its own plan.
 	backing bool
+	// measuring is the latest backup event being the installer's
+	// measurement of the room (reason=backup-space), in any state: the
+	// stage reads "Checking room for the backup" until another reason or
+	// phase arrives.
+	measuring bool
 
 	// unknownStage carries the literal token of an unknown phase — the
 	// contract's renderable-but-unstyled rule applies to the stage word
@@ -129,6 +134,7 @@ const maxConsoleEntries = 200
 // observeEvent records a parsed engine event.
 func (c ConsoleModel) observeEvent(e engine.Event) ConsoleModel {
 	c.entries = appendEntry(c.entries, consoleEntry{isEvent: true, event: e})
+	c.measuring = e.Phase == engine.PhaseBackup && e.Reason == engine.ReasonBackupSpace
 	switch {
 	case e.Phase == engine.PhaseBackup:
 		c.backing = e.State == engine.StateStarting || e.State == engine.StateRunning
@@ -198,6 +204,10 @@ func (c ConsoleModel) elapsed() time.Duration {
 	return c.now().Sub(c.startedAt)
 }
 
+// checkingRoomWord is the stage while the installer measures the backup's
+// room (reason=backup-space): nothing is being backed up yet.
+const checkingRoomWord = "Checking room for the backup"
+
 // stageWord is the text under the bar. Before any event it is honest
 // about what's happening (the engine buffers early events until its UI
 // helper loads, and a legacy engine emits none at all).
@@ -205,6 +215,8 @@ func (c ConsoleModel) stageWord() string {
 	switch {
 	case c.rollback:
 		return "Rolling back"
+	case c.measuring:
+		return checkingRoomWord
 	case c.backing:
 		return "Backing up"
 	}
@@ -214,6 +226,9 @@ func (c ConsoleModel) stageWord() string {
 // progressWord is the furthest stage the run reached, a rollback aside:
 // the step that failed, as the stopped screen names it (#257, owner 2a).
 func (c ConsoleModel) progressWord() string {
+	if c.measuring {
+		return checkingRoomWord
+	}
 	if c.unknownStage != "" {
 		return c.unknownStage
 	}

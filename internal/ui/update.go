@@ -10,6 +10,7 @@ import (
 
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
 	"github.com/tomlawesome/orbit-launcher/internal/engine"
+	"github.com/tomlawesome/orbit-launcher/internal/release"
 	"github.com/tomlawesome/orbit-launcher/internal/ui/starfield"
 	"github.com/tomlawesome/orbit-launcher/internal/ui/style"
 )
@@ -299,15 +300,17 @@ func (m UpdateModel) startPlan() (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// showPlan takes the plan run's plan: the already-current dead end when
-// it names the installed release, the refusal when a late answer named
-// another folder, otherwise the confirmation, caret on Yes.
+// showPlan takes the plan run's plan: the refusal when a late answer named
+// another folder, the confirmation for an interrupted update (never
+// "already current", whatever its releases), the already-current dead end
+// when the plan names the installed release, otherwise the confirmation,
+// caret on Yes.
 func (m UpdateModel) showPlan() UpdateModel {
 	m.plan, m.held = m.run.plan, m.run.answers
 	switch {
 	case m.lateMismatch != nil:
 		m = m.refuseOtherFolder(*m.lateMismatch)
-	case m.plan.From == m.plan.To:
+	case m.plan.From == m.plan.To && !m.plan.Resume:
 		m.state, m.dead = updateStateCurrent, menu{}
 	default:
 		m.state = updateStatePlanned
@@ -455,13 +458,18 @@ func (m UpdateModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// startApply is Yes: the update, pinned to the plan's release (always:
-// the plan named it, and the pin makes install.sh verify it), its title
-// naming the release (#336 answer 18a). Its machine prompts are answered
-// from the held answers over its stdin (#375); nothing is handed in.
+// startApply is Yes: the update, its title naming the release (#336 answer
+// 18a). It is pinned to the plan's release, so install.sh verifies it,
+// only where install.sh would otherwise read the latest release
+// (release.PinsApply); with a manifest file or a channel of the person's
+// own, the environment is the launcher's unchanged. Its machine prompts are
+// answered from the held answers over its stdin (#375); nothing is handed in.
 func (m UpdateModel) startApply() (tea.Model, tea.Cmd) {
 	m.run = newEngineRun(deploy.ActionUpdate, m.targetDir, m.identityTitle("Update to "+shownVersion(m.plan.To)), m.version).
-		withSeams(m.seams).withSend(m.send).withChannel(m.plan.To)
+		withSeams(m.seams).withSend(m.send)
+	if release.PinsApply(os.Getenv) {
+		m.run = m.run.withChannel(m.plan.To)
+	}
 	m.run.plan, m.run.answers, m.run.replan = m.plan, m.held, true
 	if m.recreate {
 		m.run = m.run.withFolderMoved("recreate")
