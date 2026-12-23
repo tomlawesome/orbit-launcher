@@ -25,6 +25,8 @@ type containerCreate struct {
 	// Compose service, empty on a one-off such as configure.sh's
 	// `docker run --rm`.
 	Project string
+	// OneOff is the com.docker.compose.oneoff label being "True".
+	OneOff bool
 }
 
 // dockerEvent is the part of a `docker events` JSON line this reads. The
@@ -65,6 +67,7 @@ func parseContainerCreates(r io.Reader) ([]containerCreate, error) {
 			Image:   attrs["image"],
 			Name:    attrs["name"],
 			Project: attrs["com.docker.compose.project"],
+			OneOff:  attrs["com.docker.compose.oneoff"] == "True",
 		})
 	}
 	if err := scanner.Err(); err != nil {
@@ -112,19 +115,24 @@ func (id imageIdentity) matches(image string) bool {
 // and before the second attempt started, while the launcher ran configure.sh
 // in the tree install.sh handed over.
 //
-// It fails if any container at all came from the old image, and if no
-// one-off came from the new image inside the window. The second rule is what
-// stops a recording that missed the launcher's configure runs from passing.
+// It fails if any container came from the old image, save the installed
+// version's own backup (ownBackup), and if no one-off came from the new image
+// inside the window. The second rule is what stops a recording that missed
+// the launcher's configure runs from passing.
 // On success it returns a summary for the log.
 func judgeConfigureImage(creates []containerCreate, from, to time.Time, old, updated imageIdentity) (string, error) {
 	if old.Digest == "" || updated.Digest == "" || old.Digest == updated.Digest {
 		return "", fmt.Errorf("the update must go from one image to a different one, got old %q and new %q", old.Digest, updated.Digest)
 	}
 	var fromOld []string
-	inWindowNew, total := 0, 0
+	inWindowNew, backups, total := 0, 0, 0
 	for _, c := range creates {
 		total++
 		if old.matches(c.Image) {
+			if ownBackup(c, to) {
+				backups++
+				continue
+			}
 			fromOld = append(fromOld, fmt.Sprintf("%s (%s) at %s", c.Name, c.Image, c.At.UTC().Format(time.RFC3339Nano)))
 			continue
 		}
@@ -140,8 +148,19 @@ func judgeConfigureImage(creates []containerCreate, from, to time.Time, old, upd
 		return "", fmt.Errorf("no configure one-off was created from the new image %s while the launcher collected configuration (%s to %s); %d creates recorded in all",
 			updated.Digest, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), total)
 	}
-	return fmt.Sprintf("%d configure one-off(s) ran the new image %s while the launcher collected configuration; none of the %d creates recorded during the update used the old image %s",
-		inWindowNew, updated.Digest, total, old.Digest), nil
+	return fmt.Sprintf("%d configure one-off(s) ran the new image %s while the launcher collected configuration; of the %d creates recorded during the update, only the old version's own backup one-offs (%d) used the old image %s",
+		inWindowNew, updated.Digest, total, backups, old.Digest), nil
+}
+
+var backupEngineName = regexp.MustCompile(`^orbit-backup-engine-[0-9]+$`)
+
+// ownBackup reports whether c is the installed version backing itself up: an
+// update runs the deployment's own scripts/backup.sh, then the same with
+// --verify, before it changes anything (Orbit's ADR 0049). Each is a Compose
+// one-off on orbit-app, in the installed version's image, and none starts
+// before the person has answered and confirmed, so after to.
+func ownBackup(c containerCreate, to time.Time) bool {
+	return c.OneOff && c.Project != "" && c.At.After(to) && backupEngineName.MatchString(c.Name)
 }
 
 // envFileValue reads key from an env file the way configure.sh reads

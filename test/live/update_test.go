@@ -80,11 +80,12 @@ const (
 // changed.
 //
 // The evidence is `docker events`: every container created during the
-// update, recorded as it happens. None may come from the old image, and at
-// least one one-off must come from the new image in the stretch where only
-// the launcher runs anything: from leaving the configuration screen to the
-// secret prompt. Against an Orbit without the .orbit-image pin, configure.sh
-// in the tree runs the image the seeded .env-orbit names, and this fails.
+// update, recorded as it happens. None may come from the old image but the
+// old version's own backup, taken once the update is confirmed. At least one
+// one-off must come from the new image in the stretch where only the launcher
+// runs anything: from leaving the configuration screen to the secret prompt.
+// Against an Orbit without the .orbit-image pin, configure.sh in the tree
+// runs the image the seeded .env-orbit names, and this fails.
 func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker not available")
@@ -397,9 +398,10 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 
 		summary, err := judgeConfigureImage(recorder.stop(t), from, to, old, updated)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err) // the checks below still say whether the update worked
+		} else {
+			t.Log(summary)
 		}
-		t.Log(summary)
 
 		if got := digestOf(deployedImage(t, dir)); got != newDigest {
 			t.Errorf("after the update the deployment records image digest %q, want the current release's %s", got, newDigest)
