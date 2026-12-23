@@ -134,7 +134,7 @@ func TestLate394_ARejectedHeldAnswerIsAskedAgainInTheConsole(t *testing.T) {
 		t.Fatalf("the first ask was answered %q, want the held answer", got)
 	}
 	m, cmd = type394(t, m, "good-id")
-	m = driveUntil(t, m, cmd, func(m tea.Model) bool {
+	driveUntil(t, m, cmd, func(m tea.Model) bool {
 		return !collecting394(m) && len(fileLines375(probe+".answers")) == 2
 	}, s)
 	if got := fileLines375(probe + ".answers"); got[1] != "two:good-id" {
