@@ -3,6 +3,7 @@
 package live
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomlawesome/orbit-launcher/internal/deploy"
 	"github.com/tomlawesome/orbit-launcher/test/internal/vtscreen"
 )
 
@@ -57,6 +59,11 @@ func TestLive_MaintenanceCloseThenReopen(t *testing.T) {
 		session := startLive(t, binPath, dir)
 		installLocalThroughConsole(t, session, appURL, "Get into Orbit")
 		waitHealthy(t, session)
+		// The installer finishes while the malware scanner is still
+		// fetching its first signatures, and the splash rightly says
+		// "degraded" until that is over (#341), which would hide the
+		// "maintenance" word this journey looks for.
+		waitNoneStarting(t, session, dir)
 		quitFromSuccess(session)
 		installed = !t.Failed()
 	})
@@ -110,6 +117,45 @@ func TestLive_MaintenanceCloseThenReopen(t *testing.T) {
 		}
 		session.choose("Exit")
 	})
+}
+
+// waitNoneStarting waits until Docker reports no container of the
+// deployment in dir as still starting. One that ends up unhealthy ends
+// the wait too: the splash then names it, and the journey fails there.
+func waitNoneStarting(t *testing.T, session *liveSession, dir string) {
+	t.Helper()
+	// Longer than the scanner's own start period and retries together
+	// (180 s and 5 of 30 s in Orbit's compose file).
+	const budget = 6 * time.Minute
+	start := time.Now()
+	until := start.Add(capBudget(budget, session.deadline, start))
+	last := "docker compose ps was never read"
+	for time.Now().Before(until) {
+		states, err := deploy.ServiceStates(context.Background(), dir)
+		if err != nil {
+			last = err.Error()
+		} else if starting := startingServices(states); len(starting) > 0 {
+			last = "still starting: " + strings.Join(starting, ", ")
+		} else if len(states) == 0 {
+			last = "no containers listed"
+		} else {
+			t.Logf("no container still starting after %s", time.Since(start).Round(time.Second))
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Fatalf("the deployment's containers did not finish starting within %s: %s", time.Since(start).Round(time.Second), last)
+}
+
+// startingServices names the services Docker reports as still starting.
+func startingServices(states []deploy.ServiceState) []string {
+	var names []string
+	for _, s := range states {
+		if s.Health == deploy.HealthStarting {
+			names = append(names, s.Service)
+		}
+	}
+	return names
 }
 
 // requireLiveTools skips, as the other journeys do, when docker or bash is
