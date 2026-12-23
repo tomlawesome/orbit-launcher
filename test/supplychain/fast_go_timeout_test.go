@@ -9,7 +9,7 @@ import (
 
 // #369: the `fast` job's coverage run hands its arguments to `go test`. With
 // no -timeout each package gets Go's 10 minute default, and test/pty needs
-// about 8 when green, so a busy runner fails the job. The -timeout must sit
+// about 10 when green, so a busy runner fails the job. The -timeout must sit
 // above Go's default and below the job's own `timeout:`, so a real hang
 // fails by test name before GitLab kills the job.
 func TestFast_GoTestTimeoutSitsBetweenGoDefaultAndJobTimeout(t *testing.T) {
@@ -45,7 +45,7 @@ func TestFast_GoTestTimeoutSitsBetweenGoDefaultAndJobTimeout(t *testing.T) {
 		goTimeout, found = d, true
 	}
 	if !found {
-		t.Fatalf("the `fast` job's `scripts/coverage.sh -race` line passes no -timeout to go test, so each package gets Go's 10m default and test/pty (about 8m green) fails on a busy runner (#369). Change it to `scripts/coverage.sh -race -timeout 35m`: longer than 10m, shorter than the job's %s", jobTimeout)
+		t.Fatalf("the `fast` job's `scripts/coverage.sh -race` line passes no -timeout to go test, so each package gets Go's 10m default and test/pty (about 10m green) fails on a busy runner (#369). Change it to `scripts/coverage.sh -race -timeout 35m`: longer than 10m, shorter than the job's %s", jobTimeout)
 	}
 	if goTimeout <= 10*time.Minute || goTimeout >= jobTimeout {
 		t.Errorf("go test -timeout is %s; it must be longer than Go's 10m default and shorter than the `fast` job's timeout of %s (#369), so a hang fails by test name before GitLab kills the job", goTimeout, jobTimeout)

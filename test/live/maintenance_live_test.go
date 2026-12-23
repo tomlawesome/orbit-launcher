@@ -125,8 +125,9 @@ func TestLive_MaintenanceCloseThenReopen(t *testing.T) {
 func waitNoneStarting(t *testing.T, session *liveSession, dir string) {
 	t.Helper()
 	// Longer than the scanner's own start period and retries together
-	// (180 s and 5 of 30 s in Orbit's compose file).
-	const budget = 6 * time.Minute
+	// (180 s, then 5 checks 30 s apart of up to 10 s each, in Orbit's
+	// compose file).
+	const budget = 7 * time.Minute
 	start := time.Now()
 	until := start.Add(capBudget(budget, session.deadline, start))
 	last := "docker compose ps was never read"

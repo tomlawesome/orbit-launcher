@@ -586,9 +586,9 @@ fast:
     # into one profile (#169): see scripts/coverage.sh. The launcher refuses
     # root (#291), so test/pty runs there as an unprivileged user (#292).
     # -timeout 35m (#369, #396): test/pty alone takes about 10 minutes, go
-    # test's default per package, and nearly twice that on a crowded host. 35m plus
-    # the steps before it stays under the job's 45m, so a real hang still
-    # fails by test name.
+    # test's default per package, and nearly twice that on a crowded host. 35m
+    # leaves 10m of the job's 45m for the steps around it, so a real hang
+    # normally still fails by test name.
     - scripts/coverage.sh -race -timeout 35m
     - go run ./tools/coveragefloor coverage.out
     # The suite above runs as root, which reads a mode-0000 file, so the
