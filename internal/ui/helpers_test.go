@@ -207,15 +207,23 @@ func driveLoop[M tea.Model](t *testing.T, m M, cmd tea.Cmd, never []string, done
 		}
 		// Nothing follows the stream ending, so waiting for more would
 		// only spend the deadline above. A drive with an end of its own
-		// goes on until it holds: the ended stream can be the run before
-		// (an update's plan run, still queued when the apply run starts).
-		// So can it on the ambient sink, when a flow plans again.
-		if _, ended := msg.(engineStreamEndedMsg); ended && more == nil && len(cmds) == 0 &&
-			(done == nil || done(m)) && !(ambientQueue && planRunning(m)) {
+		// goes on until it holds. The ended stream can be the run before
+		// (an update's plan run, still queued when the next run starts):
+		// that one ends nothing.
+		if e, ended := msg.(engineStreamEndedMsg); ended && more == nil && len(cmds) == 0 &&
+			(done == nil || done(m)) && !endedEarlierRun(m, e) {
 			return m
 		}
 		cmds = append(cmds, more)
 	}
+}
+
+// endedEarlierRun says e is the end of a stream that is not the one m's
+// run, still under way, is reading.
+func endedEarlierRun(m tea.Model, e engineStreamEndedMsg) bool {
+	r, ok := runOf(m)
+	return ok && e.stream != nil && e.stream != r.stream &&
+		(r.state == runPreparing || r.state == runStreaming)
 }
 
 // runOf is the engine run of the flow m is showing: an Install or Update

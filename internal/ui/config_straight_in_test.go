@@ -716,7 +716,7 @@ type gate struct {
 
 func newGate() *gate {
 	g := &gate{ch: make(chan struct{})}
-	time.AfterFunc(3*time.Second, func() { g.once.Do(func() { g.fallback.Store(true); close(g.ch) }) })
+	time.AfterFunc(driveDeadline, func() { g.once.Do(func() { g.fallback.Store(true); close(g.ch) }) })
 	return g
 }
 
@@ -726,7 +726,7 @@ func (g *gate) timedOut() bool { return g.fallback.Load() }
 
 func waitCount(t *testing.T, n *atomic.Int32, what string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(driveDeadline)
 	for n.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
