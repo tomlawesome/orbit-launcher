@@ -270,6 +270,15 @@ type engineRun struct {
 	planLines []string
 	planReady bool
 	planHeld  bool
+	// noPrompts is the plan run made again without machine prompts
+	// (#393), to get the configuration files Orbit hands over only on a
+	// refusal; only its end and a failed start are read, and its lines
+	// and events are dropped. replanTried keeps it to once per plan;
+	// replanWait is the first run's stream not yet closed: it is
+	// waited out before the second starts.
+	noPrompts   bool
+	replanTried bool
+	replanWait  bool
 	// planErr is a plan run that gave no usable plan (no plan line, a
 	// malformed one, a usage error): the stopped screen says the update
 	// can't go ahead, with these words.
@@ -464,19 +473,23 @@ func newEngineRun(action deploy.Action, targetDir, title, version string) engine
 func (r engineRun) start(width, height int) (engineRun, tea.Cmd) {
 	r.state = runPreparing
 	r.width, r.height = width, height
-	r.console = newConsole(r.title, r.version, r.now)
+	if !r.noPrompts {
+		// The plan run made again (#393) carries on the first one's screen.
+		r.console = newConsole(r.title, r.version, r.now)
+	}
 	r.console = r.console.setSize(width, height)
 	prepare := r.prepareEngine
 	targetDir, action, script, profile, scanner, channel, folderMoved, plan := r.targetDir, string(r.action), r.script, r.profile, r.scanner, r.channel, r.folderMoved, r.planOnly
+	noPrompts := r.noPrompts
 	seed := r.collected.seed()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancelPrepare = cancel
 	return r, func() tea.Msg {
 		if prepare == nil {
 			if script != nil {
-				return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed, plan)
+				return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed, plan, noPrompts)
 			}
-			return prepareEngineAs(ctx, targetDir, action, profile, scanner, channel, folderMoved, seed, plan)
+			return prepareEngineAs(ctx, targetDir, action, profile, scanner, channel, folderMoved, seed, plan, noPrompts)
 		}
 		stream, cleanup, err := prepare(ctx, targetDir, action)
 		return engineReadyMsg{stream: stream, cleanup: cleanup, err: err}
@@ -487,7 +500,7 @@ func (r engineRun) start(width, height int) (engineRun, tea.Cmd) {
 // detached, piped, plain-mode engine run, reporting the configuration tree
 // directory the engine was handed.
 func defaultPrepareEngine(ctx context.Context, targetDir, action string) engineReadyMsg {
-	return prepareEngineAs(ctx, targetDir, action, "", "", "", "", "", false)
+	return prepareEngineAs(ctx, targetDir, action, "", "", "", "", "", false, false)
 }
 
 // prepareEngineAs is defaultPrepareEngine for a run that requests a
@@ -496,18 +509,18 @@ func defaultPrepareEngine(ctx context.Context, targetDir, action string) engineR
 // to channel (deploy.ChannelEnv; empty pins nothing) and hands in the
 // configuration collected at seed (empty hands in none); plan makes it an
 // update's plan run (deploy.WithPlan).
-func prepareEngineAs(ctx context.Context, targetDir, action, profile, scanner, channel, folderMoved, seed string, plan bool) engineReadyMsg {
+func prepareEngineAs(ctx context.Context, targetDir, action, profile, scanner, channel, folderMoved, seed string, plan, noPrompts bool) engineReadyMsg {
 	script, err := deploy.FetchInstallScript(ctx)
 	if err != nil {
 		return engineReadyMsg{err: err}
 	}
-	return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed, plan)
+	return startEngine(ctx, script, targetDir, action, profile, scanner, channel, folderMoved, seed, plan, noPrompts)
 }
 
 // startEngine stages script and starts it as the engine run, carrying
 // profile, scanner and channel in the environment when there are, and seeding the
 // run's configuration tree from seed when it is set.
-func startEngine(ctx context.Context, script []byte, targetDir, action, profile, scanner, channel, folderMoved, seed string, plan bool) engineReadyMsg {
+func startEngine(ctx context.Context, script []byte, targetDir, action, profile, scanner, channel, folderMoved, seed string, plan, noPrompts bool) engineReadyMsg {
 	// A cancel that lands after the script arrived must still stop the
 	// engine from starting: once started, only the model can kill it.
 	if err := ctx.Err(); err != nil {
@@ -521,7 +534,11 @@ func startEngine(ctx context.Context, script []byte, targetDir, action, profile,
 	if plan {
 		deploy.WithPlan(cmd)
 	}
-	if update {
+	if update && noPrompts {
+		// The plan again, as install.sh then refuses and hands the
+		// configuration over (#393).
+		deploy.WithoutMachinePrompts(cmd)
+	} else if update {
 		// Both of an update's runs ask in machine prompts (#375): the
 		// plan run lists the missing settings, and the apply run asks
 		// for them over its stdin.
@@ -655,6 +672,12 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 				_ = msg.cleanup()
 			}
 			return r, tea.Quit
+		}
+		if msg.err != nil && r.noPrompts {
+			// The plan can't be run again: collect from an empty
+			// directory, which falls back as before (#393).
+			r.noPrompts = false
+			return r.beginConfigCollect()
 		}
 		if msg.err != nil {
 			r.runErr = msg.err
@@ -804,6 +827,15 @@ func (r engineRun) handle(msg tea.Msg) (engineRun, tea.Cmd) {
 }
 
 func (r engineRun) handleStream(msg any) (engineRun, tea.Cmd) {
+	if r.noPrompts {
+		// The plan run made again (#393): only its end counts, whatever
+		// the exit, and the held plan is left alone.
+		if _, done := msg.(engine.DoneMsg); done {
+			r.noPrompts = false
+			return r.beginConfigCollect()
+		}
+		return r, nil
+	}
 	switch m := msg.(type) {
 	case engine.EventMsg:
 		if r.state == runStopping && m.Event.NeedsConfiguration() {
@@ -972,6 +1004,13 @@ func (r engineRun) resolvePlan(done engine.DoneMsg) (engineRun, tea.Cmd) {
 		// the collection is over; the answers are held (answers), and the
 		// tree is dropped unadopted (adoptAndRetry).
 		r.plan, r.planHeld = plan, true
+		// A stubbed prepareConfig (tests) decides for itself what is there.
+		if !r.replanTried && r.prepareConfig == nil && !configHandedOver(r.configTree) {
+			// Machine prompts made the plan succeed, so Orbit handed
+			// nothing over: run the plan once more without them (#393).
+			r.replanTried, r.replanWait = true, true
+			return r, nil
+		}
 		return r.beginConfigCollect()
 	case err == nil:
 		r.releaseRunFiles()
@@ -987,6 +1026,13 @@ func (r engineRun) resolvePlan(done engine.DoneMsg) (engineRun, tea.Cmd) {
 	r.runErr = done.Err
 	r.planErr = err
 	return r.enterStopped()
+}
+
+// configHandedOver reports whether dir holds any of the files install.sh
+// hands over.
+func configHandedOver(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return dir != "" && err == nil && len(entries) > 0
 }
 
 // readyPlan marks the plan run finished with its plan, for the
@@ -1012,6 +1058,21 @@ func (r engineRun) handleStreamEnded(msg engineStreamEndedMsg) (engineRun, tea.C
 	}
 	if msg.stream != nil && msg.stream != r.stream {
 		return r, nil // the previous run's stream, ending after the retry started (#296)
+	}
+	if r.replanWait && r.state == runStopping {
+		// Stopped between the two plan runs: nothing is left to end.
+		return r.quitNow(false)
+	}
+	if r.replanWait && r.state == runStreaming {
+		// The first plan run's stream has closed: start the second (#393).
+		r.replanWait, r.noPrompts = false, true
+		r.releaseRunFiles()
+		return r.start(r.width, r.height)
+	}
+	if r.noPrompts && r.state == runStreaming {
+		// The plan run made again closed early: as if it had ended (#393).
+		r.noPrompts = false
+		return r.beginConfigCollect()
 	}
 	if r.state == runStopping && errors.Is(msg.reason, errNoEngineSender) {
 		// Nobody was reading the stream, so it has not been seen to
@@ -1482,6 +1543,7 @@ func (r *engineRun) forgetStop() {
 	r.pendingCommand, r.recoveryCommand, r.copiedCommand = "", "", false
 	r.folderEntries, r.folderRead, r.folderPending, r.folderFailed = nil, nil, false, false
 	r.planLines, r.planErr, r.planReady, r.planHeld = nil, nil, false, false
+	r.noPrompts, r.replanTried, r.replanWait = false, false, false
 	r.backupPath, r.rollback, r.backingUp, r.rollingBack, r.replanWanted = "", nil, false, false, false
 }
 

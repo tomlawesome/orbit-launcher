@@ -296,8 +296,6 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		fqdn := strings.TrimPrefix(appURL, "https://")
 		session.mustSoonScreen("Install", fqdn)
 		session.choose("Update")
-		session.mustSoon("Pull the latest Orbit and update this deployment")
-		session.send("\r") // Update Orbit, selected by default
 		confirmUpdate(t, session)
 
 		// The update ends on a stopped screen, never the success screen.
@@ -365,19 +363,17 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		// Chosen by digit, for the caret race removeAndAssertCleanup explains.
 		session.mustSoonScreen("Install", fqdn)
 		session.choose("Update")
-		session.mustSoon("Pull the latest Orbit and update this deployment")
-		session.send("\r") // Update Orbit, selected by default
 		if _, err := session.expectWithinBudget("expected the mission console", session.screenBudget, vtscreen.ContainsAny(
 			"Contacting the engine", "ORBIT · Update", "How will people sign in?", "OIDC client secret", "Update stopped")); err != nil {
 			t.Fatalf("expected the mission console: %v", err)
 		}
 
-		// The engine's configuration refusal goes straight into guided
-		// configuration (#251): no screen to dismiss, no key pressed. From
-		// here until the secret prompt only the launcher runs anything:
-		// install.sh's first attempt has exited, and the second starts only
-		// once the secret is in. The guided session's title shows as soon
-		// as the refusal lands, so the window opens after that attempt.
+		// The plan names the missing secret, and guided configuration opens
+		// by itself (#251, #393): no screen to dismiss, no key pressed. From
+		// here until the secret prompt only the launcher runs anything: both
+		// plan runs have ended, and the apply run starts only after Yes. The
+		// guided session's title shows once the second plan run has ended,
+		// so the window opens after it.
 		session.expectWithin("expected the guided configuration after the refusal",
 			vtscreen.ContainsAny("Orbit needs your configuration", "OIDC client secret", "Update stopped", "Get into Orbit"))
 		from := time.Now()
