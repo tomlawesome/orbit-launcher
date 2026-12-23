@@ -1358,8 +1358,9 @@ mkdir -p .live/install-script`,
 	},
 }
 
-// #300 gives `fast` 25 minutes: successful runs take 11-15 minutes and
-// 15m timed out twice on a busy host. Applies after #183.
+// #300 gave `fast` 25 minutes, up from 15, and #396 gives it 45: successful
+// runs take 14-19 minutes and 25m ran out twice on a crowded host. Applies
+// after #183.
 var changedBy300 = []struct {
 	jobs     []string
 	key      string
@@ -1369,7 +1370,7 @@ var changedBy300 = []struct {
 		jobs: []string{"fast"},
 		key:  "timeout",
 		old:  `"15m"`,
-		new:  `"25m"`,
+		new:  `"45m"`,
 	},
 }
 
@@ -2198,8 +2199,8 @@ echo "tagging $CI_COMMIT_SHA as $RELEASE_TAG"`,
 	},
 }
 
-// changedBy369: fast gives go test a 20-minute package limit, so test/pty
-// does not time out on a busy runner (#369).
+// changedBy369: fast gives go test its own package limit, so test/pty does
+// not time out on a busy runner (#369; 35 minutes since #396).
 var changedBy369 = []struct {
 	jobs     []string
 	key      string
@@ -2208,7 +2209,7 @@ var changedBy369 = []struct {
 	{
 		jobs: []string{"fast"},
 		old:  "scripts/coverage.sh -race",
-		new:  "scripts/coverage.sh -race -timeout 20m",
+		new:  "scripts/coverage.sh -race -timeout 35m",
 	},
 }
 

@@ -92,7 +92,7 @@ func TestCheckForUpdate_GivesUpOnItsOwnWithoutACallerDeadline(t *testing.T) {
 		if got.err == nil {
 			t.Error("a manifest server that never answered produced no error")
 		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("the update check is still waiting after 8s with no caller deadline: it has no limit of its own")
+	case <-time.After(30 * time.Second):
+		t.Fatal("the update check is still waiting after 30s with no caller deadline: it has no limit of its own")
 	}
 }

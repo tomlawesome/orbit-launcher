@@ -25,7 +25,7 @@ jobs:
   fast:
     name: Static and unit checks
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -83,8 +83,8 @@ jobs:
         run: staticcheck ./...
 
       - name: Test
-        # -timeout 20m: see the GitLab fast job (#369).
-        run: scripts/coverage.sh -race -timeout 20m
+        # -timeout 35m: see the GitLab fast job (#369, #396).
+        run: scripts/coverage.sh -race -timeout 35m
 
       - name: Check coverage floors
         run: go run ./tools/coveragefloor coverage.out

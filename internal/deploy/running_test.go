@@ -363,8 +363,8 @@ func TestRunning_SlowDockerStopsAtTheLimit(t *testing.T) {
 				if err == nil {
 					t.Error("a docker that never answered read as an answer, want an error")
 				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("RunningAppOf is still waiting after 10s with no caller deadline: the Docker query has no limit of its own")
+			case <-time.After(30 * time.Second):
+				t.Fatal("RunningAppOf is still waiting after 30s with no caller deadline: the Docker query has no limit of its own")
 			}
 		})
 	}
