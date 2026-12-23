@@ -41,7 +41,7 @@ import (
 
 const standIn393 = `
 P="$ORBIT_TEST_PROBE_OUT"
-tree=${ORBIT_LAUNCHER_CONFIG_TREE-}
+tree=${` + deploy.ConfigTreeEnv + `-}
 n=-1; [ -d "$tree" ] && n=$(ls -A "$tree" | wc -l)
 pv=$(env | grep -c '^ORBIT_CONFIGURE_PROMPTS=')
 echo "$*|${ORBIT_CHANNEL-<unset>}|${ORBIT_INSTALL_FOLDER_MOVED-<unset>}|${ORBIT_INSTALL_PROFILE-<unset>}|${ORBIT_INSTALL_SCANNER-<unset>}" >> "$P.runs"

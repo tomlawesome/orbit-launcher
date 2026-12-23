@@ -191,6 +191,24 @@ func WithMachinePrompts(cmd *exec.Cmd) {
 	cmd.Env = append(cmd.Env, ConfigurePromptsEnv+"=machine")
 }
 
+// WithoutMachinePrompts removes ConfigurePromptsEnv from cmd's
+// environment, even one inherited from the launcher's own, so install.sh
+// refuses missing settings and hands the configuration over (#393).
+func WithoutMachinePrompts(cmd *exec.Cmd) {
+	prefix := ConfigurePromptsEnv + "="
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	kept := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, prefix) {
+			kept = append(kept, kv)
+		}
+	}
+	cmd.Env = kept
+}
+
 // FolderMovedEnv asks install.sh to make the containers again in this
 // folder when the one they were made in is gone (#1576).
 const FolderMovedEnv = "ORBIT_INSTALL_FOLDER_MOVED"
