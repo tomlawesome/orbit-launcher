@@ -25,6 +25,7 @@ setup() {
   mkdir -p "$repo/scripts" "$work/bin"
   cp "$src/readme-screenshot.sh" "$repo/scripts/" 2>/dev/null || true
   cp "$src/release-ldflags.sh" "$repo/scripts/" 2>/dev/null || true
+  echo "module example.invalid/launcher" > "$repo/go.mod" # release-ldflags.sh reads it
   echo seed > "$repo/scripts/seed.txt"
   git -C "$repo" init -q
   git -C "$repo" add -A
@@ -143,4 +144,12 @@ refused() {
   run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_REVISION='main;x' bash "$script" v1.2.3 menu
   refused
   [[ "$stderr" == *"not a commit"* ]]
+}
+
+@test "no build flags stops the run before the build" {
+  rm "$repo/go.mod"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_REVISION=0123abcd bash "$script" v1.2.3 menu
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"release flags"* ]]
+  [ -z "$(grep '^go ' "$work/calls.log" || true)" ]
 }

@@ -52,7 +52,8 @@ if [[ "$mode" != menu && -e "$update_dir" ]]; then
   fail "$update_dir already exists; the update picture needs it absent (set ORBIT_README_UPDATE_DIR to another folder)"
 fi
 
-mapfile -t build_args < <("$root/scripts/release-ldflags.sh" "$version" "$revision")
+build_flags="$("$root/scripts/release-ldflags.sh" "$version" "$revision")" || fail "could not work out the release flags"
+mapfile -t build_args <<< "$build_flags"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
