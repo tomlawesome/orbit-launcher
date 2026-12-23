@@ -19,6 +19,14 @@ Releases before v0.4.7 are described on their GitLab release pages only.
   22:30, server time) and confirms first; the result shows Orbit's own
   outcome, including "Maintenance was not active". It needs an Orbit
   release that ships the maintenance scripts. (#242)
+- Update now works in one step. It shows the folder, both versions and the
+  backup's place and size, and asks once. Then it takes and checks a backup,
+  updates, and waits for Orbit to be healthy; if it is not, it puts the old
+  version back with your settings and data as they were. Stopping during the
+  backup or while the old version is being put back waits for that to finish.
+  An interrupted update can be carried on, and where a command is left to run,
+  the screen shows it and warns first if it would restore a backup. It needs
+  Orbit v0.3.11 or later. (#317)
 
 ### Changed
 

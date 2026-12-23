@@ -146,6 +146,9 @@ var addedBy310 = []string{"flake-check"}
 // jobs, so no fixture job's lines change.
 var addedBy322 = []string{"trivy", "golangci-lint", "workflow-lint"}
 
+// addedBy388: readme-picture takes the README pictures when asked.
+var addedBy388 = []string{"readme-picture"}
+
 var variablesAddedBy322 = map[string]bool{
 	"TRIVY_VERSION": true, "TRIVY_SHA256": true,
 	"GOLANGCI_LINT_VERSION": true, "GOLANGCI_LINT_SHA256": true,
@@ -216,6 +219,12 @@ func TestCIJobNamesUnchanged(t *testing.T) {
 		typed[k] = true
 		if !have[k] {
 			t.Errorf("%q, which #322/#323 add, is missing from .gitlab-ci.yml", k)
+		}
+	}
+	for _, k := range addedBy388 {
+		typed[k] = true
+		if !have[k] {
+			t.Errorf("%q, which #388 adds, is missing from .gitlab-ci.yml", k)
 		}
 	}
 	for _, k := range doc.root.keys {

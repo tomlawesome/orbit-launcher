@@ -57,12 +57,17 @@ here so the two versions match.
 (up to the next heading) as the steps a release record lists, so change them
 only together with the record's template.
 
-If the menu changed in this release, the README picture is retaken in the
-last batch before the audit, not in the release record (which may touch only
-`CHANGELOG.md` and `docs/releases/`): `scripts/readme-screenshot.sh vX.Y.Z`
-(needs ttyd 1.7.7, Go and Playwright's Chromium) writes
-`docs/images/launcher-menu.png` (#373) showing the version about to be
-released.
+If the menu or the Update confirmation changed in this release, the README
+pictures are retaken in the last batch before the audit, not in the release
+record (which may touch only `CHANGELOG.md` and `docs/releases/`): start a
+pipeline on the branch with `README_PICTURE_VERSION=vX.Y.Z`, look at the two
+pictures in the `readme-picture` job's artifacts and commit them (#388). The
+job runs `scripts/readme-screenshot.sh vX.Y.Z` (needs ttyd 1.7.7, Go and
+Playwright's Chromium), which writes `docs/images/launcher-menu.png` (#373)
+showing the version about to be released, and `docs/images/launcher-update.png`
+(#388), the Update confirmation with example values; add `menu` or `update` to
+retake one picture only. The update picture needs `/tmp/orbit` absent and
+removes it again.
 
 Before step 1, on `dev`, the release agent: on a `release/vX.Y.Z` branch
 into `dev` (only `CHANGELOG.md` and `docs/releases/`), renames

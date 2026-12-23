@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 # Tests scripts/readme-screenshot.sh, which retakes docs/images/launcher-menu.png
-# (#373). Only the refusals are run here; a real capture needs ttyd, Chromium
+# (#373) and launcher-update.png (#388). Only the refusals are run here; a real capture needs ttyd, Chromium
 # and a Go build, so every tool the script would reach for is a fake on PATH
 # that records its call. A refusal must happen before any of them is called.
 #
@@ -25,6 +25,7 @@ setup() {
   mkdir -p "$repo/scripts" "$work/bin"
   cp "$src/readme-screenshot.sh" "$repo/scripts/" 2>/dev/null || true
   cp "$src/release-ldflags.sh" "$repo/scripts/" 2>/dev/null || true
+  echo "module example.invalid/launcher" > "$repo/go.mod" # release-ldflags.sh reads it
   echo seed > "$repo/scripts/seed.txt"
   git -C "$repo" init -q
   git -C "$repo" add -A
@@ -109,4 +110,46 @@ refused() {
   shoot v1.2.3
   refused
   [[ "$stderr" == *1.7.7* ]]
+}
+
+@test "an unknown mode is refused" {
+  shoot v1.2.3 pictures
+  refused
+  [[ "$stderr" == *mode* ]]
+}
+
+@test "an update folder that already exists is refused, and left alone (#388)" {
+  mkdir -p "$work/taken"
+  echo mine > "$work/taken/file"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_UPDATE_DIR="$work/taken" bash "$script" v1.2.3 update
+  refused
+  [[ "$stderr" == *"already exists"* ]]
+  [ "$(cat "$work/taken/file")" = mine ]
+}
+
+@test "the menu-only mode does not mind an existing update folder" {
+  mkdir -p "$work/taken"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_UPDATE_DIR="$work/taken" bash "$script" v1.2.3 menu
+  [[ "$stderr" != *"already exists"* ]]
+}
+
+@test "a revision from CI stands in for the git checks (#388)" {
+  echo stray > "$repo/stray.txt"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_REVISION=0123abcd bash "$script" v1.2.3 menu
+  [[ "$stderr" != *dirty* ]]
+  grep -q 'internal/release.Revision=0123abcd' "$work/calls.log"
+}
+
+@test "a revision that is not a commit is refused (#388)" {
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_REVISION='main;x' bash "$script" v1.2.3 menu
+  refused
+  [[ "$stderr" == *"not a commit"* ]]
+}
+
+@test "no build flags stops the run before the build" {
+  rm "$repo/go.mod"
+  run --separate-stderr env PATH="$work/bin:$PATH" ORBIT_README_REVISION=0123abcd bash "$script" v1.2.3 menu
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"release flags"* ]]
+  [ -z "$(grep '^go ' "$work/calls.log" || true)" ]
 }

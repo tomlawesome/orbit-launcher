@@ -55,11 +55,12 @@ export async function startTtyd(
   binPath: string,
   cwd: string,
   extraArgs: string[] = [],
+  extraEnv: NodeJS.ProcessEnv = {},
 ): Promise<ChildProcess> {
-  const ttyd = spawn("ttyd", ["-p", String(port), "-W", ...extraArgs, binPath], {
+  const ttyd = spawn("ttyd", ["-i", "lo", "-p", String(port), "-W", ...extraArgs, binPath], {
     stdio: "pipe",
     cwd,
-    env: hermeticEnv(),
+    env: { ...hermeticEnv(), ...extraEnv },
   });
   try {
     await waitForPort(port);
