@@ -13,4 +13,7 @@ about 3,000 of them product code, plus the fixes the audit made.
 - 9 Lows wait for after the release (#398). Notes are listed there too.
 - Security: nothing beyond one Note, already covered.
 
-Audited-through: f57dfe84f18f98dd503c9d52bdf9e419c43ce9ad
+After the audit, the Orbit pin moved to a commit with the same files; that
+one-line change was read by hand.
+
+Audited-through: 8124bf4489550ab36c10699a71aeb75522fefa88
