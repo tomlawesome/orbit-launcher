@@ -161,3 +161,136 @@ func TestLivePrepareKeepsItsSignatureAndHashChecks(t *testing.T) {
 		t.Errorf("found %d install.sh sha256 checks against a manifest in `live-prepare`, want at least 2 (#392)", installHashes)
 	}
 }
+
+const buildCurrentScript = "scripts/ci/check-orbit-build-current.sh"
+
+func TestCheckOrbitBuildCurrentScriptExists(t *testing.T) {
+	script := readRepoFile(t, "scripts", "ci", "check-orbit-build-current.sh")
+	if !strings.HasPrefix(script, "#!") {
+		t.Errorf("%s must start with a shebang line (#392)", buildCurrentScript)
+	}
+}
+
+// The newest signed build of the pin's branch can lack files the pinned
+// commit has (a hotfix built elsewhere, a build still running). The check
+// compares the manifest's commit with the pin, so `live-prepare` stops
+// instead of installing the older build. It runs on the default route only,
+// once the manifest is verified and before anything is installed or handed on.
+func TestLivePrepareChecksTheBuildIsCurrent(t *testing.T) {
+	job := liveJob(t, readRepoFile(t, ".gitlab-ci.yml"), "live-prepare")
+	call := -1
+	for i, l := range job {
+		if strings.Contains(l, buildCurrentScript) {
+			call = i
+			break
+		}
+	}
+	if call < 0 {
+		t.Fatalf("the `live-prepare` job must call %s with the project, the manifest's commit and the wanted ref (#392)", buildCurrentScript)
+	}
+	l := job[call]
+	if !strings.Contains(l, "${project}") && !strings.Contains(l, "$project") {
+		t.Errorf("the call must pass the url-encoded project, $project, first (#392)\nline: %s", l)
+	}
+	if strings.Contains(l, "-u ORBIT_READ_TOKEN") {
+		t.Errorf("the script needs ORBIT_READ_TOKEN: the call must not strip it (#392)\nline: %s", l)
+	}
+	if !strings.Contains(l, "gitlab_orbit_ref") && !strings.Contains(l, "orbit_commit") {
+		t.Errorf("the call must pass the wanted ref (the pinned commit, or refs/heads/<branch> under ORBIT_BRANCH), unencoded (#392)\nline: %s", l)
+	}
+	if strings.Contains(l, "gitlab_orbit_ref") {
+		t.Errorf("$gitlab_orbit_ref is URL-encoded and the script encodes the ref itself: pass the plain ref (#392)\nline: %s", l)
+	}
+	stops := strings.Contains(l, "exit 1")
+	if call+1 < len(job) && strings.Contains(job[call+1], "exit 1") {
+		stops = true
+	}
+	if !stops {
+		t.Errorf("a failed check must stop `live-prepare` with exit 1 (#392)\nline: %s", l)
+	}
+
+	// The manifest's commit must be read from the verified manifest file.
+	window := strings.Join(job[call:min(call+3, len(job))], "\n")
+	if !strings.Contains(window, ".commit") && !strings.Contains(window, "to_commit") && !strings.Contains(window, "build_commit") {
+		t.Errorf("the call must pass the manifest's `commit` (read with jq -r .commit from the verified manifest) (#392)\nline: %s", l)
+	}
+
+	verify := -1
+	for i, line := range job {
+		if strings.HasPrefix(line, "bash .live/orbit/scripts/ci/verify-release-manifest.sh") {
+			verify = i
+			break
+		}
+	}
+	if verify < 0 {
+		t.Fatal("the `live-prepare` job has no verify-release-manifest.sh run (#392)")
+	}
+	if call < verify {
+		t.Errorf("the build check (line %d) must come after the manifest is verified (line %d): the commit is read from a verified manifest only (#392)", call, verify)
+	}
+	for i, line := range job {
+		if strings.HasPrefix(line, "current_manifest=") && i < call {
+			continue
+		}
+		if strings.HasPrefix(line, "current_manifest=") && i > call {
+			return
+		}
+	}
+	t.Errorf("the build check must come before `current_manifest=` is set, so nothing is handed on before it passes (#392)")
+}
+
+// Hand-given job IDs name a release on purpose, so the check never runs
+// for them: it sits in the else of the ORBIT_TO_* test, or under a test that
+// both are empty.
+func TestLivePrepareBuildCheckIsOnTheDefaultRouteOnly(t *testing.T) {
+	job := liveJob(t, readRepoFile(t, ".gitlab-ci.yml"), "live-prepare")
+	call := -1
+	for i, l := range job {
+		if strings.Contains(l, buildCurrentScript) {
+			call = i
+			break
+		}
+	}
+	if call < 0 {
+		t.Fatalf("the `live-prepare` job must call %s (#392)", buildCurrentScript)
+	}
+	// Own condition: a test in the lines just before (or on) the call that
+	// both ORBIT_TO_* variables are empty.
+	for _, l := range job[max(call-2, 0) : call+1] {
+		if strings.Contains(l, "to_record") && strings.Contains(l, "to_sign") && (strings.Contains(l, "-z ") || strings.Contains(l, "-n ")) {
+			if strings.Contains(l, "-z ") && !strings.Contains(l, "-n ") {
+				return
+			}
+			if strings.Contains(l, "-n ") && strings.Contains(l, "||") && strings.Contains(l, `|| bash`) {
+				return
+			}
+		}
+	}
+	// Otherwise: in the else of the ORBIT_TO_* test.
+	guard := -1
+	for i, l := range job[:call] {
+		if strings.HasPrefix(l, `if [ -n "$to_record" ] || [ -n "$to_sign" ]; then`) {
+			guard = i
+		}
+	}
+	if guard < 0 {
+		t.Fatalf("the call to %s must sit in the else of the `if [ -n \"$to_record\" ] || [ -n \"$to_sign\" ]; then` test, or under its own test that both are empty (#392)", buildCurrentScript)
+	}
+	depth, elseSeen := 0, false
+	for _, l := range job[guard+1 : call] {
+		switch {
+		case strings.HasPrefix(l, "if ") || strings.HasPrefix(l, "for ") || strings.HasPrefix(l, "case "):
+			depth++
+		case l == "fi" || l == "done" || l == "esac":
+			if depth == 0 {
+				t.Fatalf("the call to %s must not come after the ORBIT_TO_* test has closed without its own test that both are empty (#392)", buildCurrentScript)
+			}
+			depth--
+		case l == "else" && depth == 0:
+			elseSeen = true
+		}
+	}
+	if !elseSeen {
+		t.Errorf("the call to %s must sit in the else of the ORBIT_TO_* test, never on the hand-given route (#392)", buildCurrentScript)
+	}
+}

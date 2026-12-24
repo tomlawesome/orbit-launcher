@@ -1346,6 +1346,14 @@ live-prepare:
           [ "sha256:$(sha256sum .live/install-script/install.sh | cut -d' ' -f1)" = "$(jq -r '.files["install.sh"]' .live/orbit/release/orbit-release-manifest.json)" ] \
             || { echo "install.sh at ${orbit_at} is not the one the latest signed preview release records: ${orbit_mismatch} (#193, #236)"; exit 1; }
         fi
+        # An unchanged install.sh does not prove the build holds the pinned
+        # commit's other files, so ask ai/orbit (#392). Under ORBIT_BRANCH
+        # there is no pinned commit: the branch tip is what is wanted.
+        if [ -z "$to_record" ] && [ -z "$to_sign" ]; then
+          build_commit="$(jq -r .commit .live/orbit/release/orbit-release-manifest.json)"
+          bash scripts/ci/check-orbit-build-current.sh "$project" "$build_commit" "${orbit_commit:-refs/heads/${orbit_branch}}" \
+            || { echo "${current_from} cannot stand for ${orbit_at}; nothing is installed from it (#392)"; exit 1; }
+        fi
         current_manifest="$CI_PROJECT_DIR/.live/orbit/release/orbit-release-manifest.json"
         echo "the verified preview release manifest from ${current_from} names image $(jq -r .image.digest "$current_manifest")"
         # The update leg's first install (#198): the preview build before
