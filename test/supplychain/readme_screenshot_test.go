@@ -182,13 +182,15 @@ func TestReadmePictureJobRunsTheScriptTheSafeWay(t *testing.T) {
 		t.Fatal("`readme-picture` must keep the pictures as artifacts")
 	}
 	paths, _ := art.find("paths")
-	text := ""
+	kept := map[string]bool{}
 	if paths != nil {
-		text = paths.dump()
+		for _, it := range paths.items {
+			kept[it.str] = true
+		}
 	}
-	for _, f := range []string{"launcher-menu.png", "launcher-update.png"} {
-		if !strings.Contains(text, f) && !strings.Contains(text, "docs/images/") {
-			t.Errorf("artifacts must keep docs/images/%s (or the folder); paths: %s", f, text)
+	for _, f := range []string{"docs/images/launcher-menu.png", "docs/images/launcher-update.png"} {
+		if !kept[f] && !kept["docs/images/"] {
+			t.Errorf("artifacts must keep %s (or the whole folder); paths: %v", f, kept)
 		}
 	}
 	if exp, _ := scalarOf(art, "expire_in"); exp != "14 days" {

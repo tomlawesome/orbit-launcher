@@ -32,11 +32,12 @@ func fakeDockerLogging(t *testing.T) (callLog string) {
 
 // hangingDockerOnPath puts a docker on PATH that never answers, and
 // kills every one it started when the test ends. It returns the file each
-// started docker records its pid in.
+// started docker records its pid in. It sleeps far longer than any test
+// waits: a docker that came back within the wait would look like a limit.
 func hangingDockerOnPath(t *testing.T) string {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "pids")
-	testutil.FakeExecutable(t, "docker", "#!/usr/bin/env bash\necho $$ >> '"+pidFile+"'\nexec sleep 30\n")
+	testutil.FakeExecutable(t, "docker", "#!/usr/bin/env bash\necho $$ >> '"+pidFile+"'\nexec sleep 600\n")
 	killRecordedOnCleanup(t, pidFile)
 	return pidFile
 }

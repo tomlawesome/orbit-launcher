@@ -88,7 +88,8 @@ func (f fakeRunningDocker) install(t *testing.T) (callLog string) {
 	}
 	hang := func(on bool) string {
 		if on {
-			return "echo $$ >> '" + pids + "'; exec sleep 30"
+			// Far longer than the tests wait, as in hangingDockerOnPath.
+			return "echo $$ >> '" + pids + "'; exec sleep 600"
 		}
 		return ""
 	}
