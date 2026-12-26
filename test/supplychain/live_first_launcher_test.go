@@ -422,7 +422,7 @@ const previousLauncherPath = ".orbit-supply-chain/previous/" + earlierLauncherAr
 // previous/ archive, or -1.
 func previousArchiveCurl(job []string) int {
 	for i, l := range job {
-		if strings.Contains(l, previousLauncherPath) && strings.Contains(l, "?job=record_image") && strings.Contains(l, "${orbit_branch_path}") {
+		if strings.Contains(l, previousLauncherPath) && strings.Contains(l, "/artifacts/") && strings.Contains(l, "/jobs/${") {
 			return i
 		}
 	}
@@ -440,7 +440,7 @@ func TestLivePrepareLooksForTheEarlierLauncherInPreviousBeforeOrbitsPipelines(t 
 	job := liveJob(t, ci, "live-prepare")
 	curl := previousArchiveCurl(job)
 	if curl < 0 {
-		t.Fatalf("the `live-prepare` job must read %s?job=record_image by branch (${orbit_branch_path} on the same line, like the previous/ manifest read) (#313)", previousLauncherPath)
+		t.Fatalf("the `live-prepare` job must read %s by record_image's job ID (/jobs/${...}/artifacts/ on the same line, like the previous/ manifest read) (#313, #392)", previousLauncherPath)
 	}
 	for i, l := range job {
 		if strings.Contains(l, "pipelines?sha=") {
@@ -459,7 +459,7 @@ func TestLivePrepareKeepsThePreviousArchiveOnlyIfItsSha256MatchesTheSignedManife
 	job := liveJob(t, ci, "live-prepare")
 	curl := previousArchiveCurl(job)
 	if curl < 0 {
-		t.Fatalf("the `live-prepare` job must read %s?job=record_image by branch (#313)", previousLauncherPath)
+		t.Fatalf("the `live-prepare` job must read %s by record_image's job ID (#313, #392)", previousLauncherPath)
 	}
 	move := -1
 	for i := curl + 1; i < len(job); i++ {
@@ -483,7 +483,7 @@ func TestLivePrepareMissingPreviousArchiveDoesNotStopTheJob(t *testing.T) {
 	ci := readRepoFile(t, ".gitlab-ci.yml")
 	job := liveJob(t, ci, "live-prepare")
 	if previousArchiveCurl(job) < 0 {
-		t.Fatalf("the `live-prepare` job must read %s?job=record_image by branch (#313)", previousLauncherPath)
+		t.Fatalf("the `live-prepare` job must read %s by record_image's job ID (#313, #392)", previousLauncherPath)
 	}
 	for i, l := range job {
 		if !strings.Contains(l, earlierLauncherArchive) || !strings.Contains(l, "previous/") {

@@ -46,10 +46,11 @@ func TestLivePreviewInstallGetsAVerifiedManifest(t *testing.T) {
 	for _, c := range []struct{ want, why string }{
 		{"verify-release-manifest.sh",
 			"verify the manifest with Orbit's own verifier before handing it over"},
-		{"/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image",
-			"read the manifest from Orbit's record_image job artifacts"},
-		{"/raw/.orbit-supply-chain/orbit-release-manifest.json.sig?job=sign_evidence",
-			"read the signature from Orbit's sign_evidence job artifacts"},
+		// #392: by job ID (/jobs/<id>/artifacts/), not by branch (/jobs/artifacts/<ref>/raw/...?job=).
+		{`}/artifacts/.orbit-supply-chain/orbit-release-manifest.json"`,
+			"read the manifest from the artifacts of Orbit's record_image job, by ID"},
+		{`}/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig"`,
+			"read the signature from the artifacts of Orbit's sign_evidence job, by ID"},
 	} {
 		if !strings.Contains(text, c.want) {
 			t.Errorf("the `live-prepare` job must contain %q: %s (#194, #303)", c.want, c.why)
