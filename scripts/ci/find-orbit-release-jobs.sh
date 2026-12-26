@@ -53,7 +53,9 @@ for pipeline in $pipelines; do
   fi
   record="$(jq -r '[.[] | select(.name == "record_image" and .status == "success")][0].id // empty' "$tmp")"
   sign="$(jq -r '[.[] | select(.name == "sign_evidence" and .status == "success")][0].id // empty' "$tmp")"
-  [ -n "$record" ] && [ -n "$sign" ] || continue
+  if [ -z "$record" ] || [ -z "$sign" ]; then
+    continue
+  fi
   case "${record}${sign}" in
     *[!0-9]*) echo "find-orbit-release-jobs.sh: pipeline ${pipeline} lists a job ID that is not a number" >&2; exit 1 ;;
   esac
