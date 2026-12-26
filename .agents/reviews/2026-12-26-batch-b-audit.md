@@ -14,4 +14,7 @@ v0.3.13. About 1,000 inserted lines, most of them tests; no product code.
 - 4 Lows wait for after the release (#398).
 - Security: no way in found.
 
-Audited-through: f62a92c0e091fd52222cca6279d4b113111af0ba
+After the audit, one condition was rewritten in the form shellcheck asks for,
+with the same behaviour; that change was read by hand.
+
+Audited-through: ce1765db9e5ee7a6359243aa77d6b0cc2f496c67
