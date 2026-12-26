@@ -258,7 +258,7 @@ func TestLivePrepareBuildCheckIsOnTheDefaultRouteOnly(t *testing.T) {
 	// both ORBIT_TO_* variables are empty.
 	for _, l := range job[max(call-2, 0) : call+1] {
 		if strings.Contains(l, "to_record") && strings.Contains(l, "to_sign") && (strings.Contains(l, "-z ") || strings.Contains(l, "-n ")) {
-			if strings.Contains(l, "-z ") && !strings.Contains(l, "-n ") {
+			if strings.Contains(l, "-z ") && strings.Contains(l, "&&") && !strings.Contains(l, "||") && !strings.Contains(l, "-n ") {
 				return
 			}
 			if strings.Contains(l, "-n ") && strings.Contains(l, "||") && strings.Contains(l, `|| bash`) {

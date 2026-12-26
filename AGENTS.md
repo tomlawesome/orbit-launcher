@@ -68,7 +68,9 @@ and `docs/releasing.md`. Commit style: `CONTRIBUTING.md`.
 - `live-prepare` reads Orbit's files by job ID (#392):
   `scripts/ci/find-orbit-release-jobs.sh` finds the newest successful
   `record_image` job on the pin's branch and the `sign_evidence` job of the
-  same pipeline, and stops if there is no such pair.
+  same pipeline, and stops if there is no such pair. By default it also stops
+  when that build lacks files the pinned commit has
+  (`scripts/ci/check-orbit-build-current.sh`): wait for Orbit's build.
 - The update leg (#198) runs by default from the previous build that job keeps
   in `.orbit-supply-chain/previous/` (#263), and fails if there is none. `ORBIT_FIRST_RECORD_IMAGE_JOB` and
   `ORBIT_FIRST_SIGN_EVIDENCE_JOB` on a hand-started pipeline override it: the
