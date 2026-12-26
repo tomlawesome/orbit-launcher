@@ -751,7 +751,7 @@ func TestNarrow_Q_DoneScreenKeepsItsMenuAt80x24ForRealisticPaths(t *testing.T) {
 // narrowIdentityMax is the longest the identity row may be.
 func narrowIdentityMax(width int) int { return min(width-4, 56) }
 
-// narrowConfirmScreens draws both confirm screens for d at width, height
+// narrowConfirmScreens draws Remove's confirm screen for d at width, height
 // 30, once the install date (zero = not yet known) has arrived.
 func narrowConfirmScreens(t *testing.T, d *deploy.Deployment, installedAt time.Time, width int) map[string]string {
 	t.Helper()
@@ -765,12 +765,8 @@ func narrowConfirmScreens(t *testing.T, d *deploy.Deployment, installedAt time.T
 	if rm.state != removeStateConfirm {
 		t.Fatalf("remove state = %v, want the confirm screen", rm.state)
 	}
-	um, _ := newTestUpdateModel(d, engineRunSeams{})
-	um, _ = updateAs(t, um, msgs...)
-	if um.state != updateStateConfirm {
-		t.Fatalf("update state = %v, want the confirm screen", um.state)
-	}
-	return map[string]string{"Remove": screen(rm), "Update": screen(um)}
+	// Update's confirmation names no host since #375: it shows the plan.
+	return map[string]string{"Remove": screen(rm)}
 }
 
 // narrowRowsWith are the screen's rows (sky trimmed) holding needle.

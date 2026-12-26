@@ -478,3 +478,39 @@ func (m ConfigureModel) viewConfirm() string {
 	m.confirm.write(&b)
 	return skyBlock(m.star, m.width, m.height, b.String())
 }
+
+// targetMsg is the release lookup's answer (#336).
+type targetMsg struct {
+	target release.Target
+	err    error
+}
+
+// targetLookupCmd is the release lookup as a command: nil with no seam
+// or once answered. The lookup bounds its own call (release.ResolveTarget).
+func targetLookupCmd(lookup func(context.Context) (release.Target, error), known bool) tea.Cmd {
+	if lookup == nil || known {
+		return nil
+	}
+	return func() tea.Msg {
+		target, err := lookup(context.Background())
+		return targetMsg{target: target, err: err}
+	}
+}
+
+// pinnedTo pins the run to the release the screen named, when the lookup
+// said the run must be (#336).
+func (r engineRun) pinnedTo(version string, pin bool) engineRun {
+	if version != "" && pin {
+		return r.withChannel(version)
+	}
+	return r
+}
+
+// namedTargetVersion is the release the lookup named, "" while it has
+// not answered or could not say.
+func namedTargetVersion(known bool, err error, t release.Target) string {
+	if !known || err != nil {
+		return ""
+	}
+	return t.Version
+}

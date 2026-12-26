@@ -11,10 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
-	"github.com/tomlawesome/orbit-launcher/internal/ui/style"
 )
-
-const scanner340UpdateRow = "virus scanner off by choice"
 
 func scanner340UpdateDeployment(scanMode string) *deploy.Deployment {
 	d := testDeployment()
@@ -32,52 +29,33 @@ func TestScanner340_UpdatePassesNoScannerVariable(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, out := scanner340Recorder(t)
+			// The plan run (#375) records too, then answers with a plan.
+			installScriptAt(t, "printf '%s\\n' \"${"+scanner340Env+"-<unset>}\" >> \"$ORBIT_T260_OUT/scanner\"\n"+
+				"case \" $* \" in *\" --plan \"*) echo '"+testPlanLine+"'; exit 0 ;; esac\n"+
+				"echo 'phase=host component=host state=failed reason=docker-host action=retry elapsed=0s'\n"+
+				"exit 1\n")
 			m := NewUpdateModel(scanner340UpdateDeployment(c.mode), t.TempDir(), "v9.9.9")
 			s := newSink()
 			m.send = s.Send
 			m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: 80, Height: 26})
-			m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit
+			m = toConfirmation(t, m, s)
+			m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Yes
 			if m.state != updateStateRunning || cmd == nil {
-				t.Fatalf("Enter did not start the update (state %v):\n%s", m.state, screen(m))
+				t.Fatalf("Yes did not start the update (state %v):\n%s", m.state, screen(m))
 			}
 			drive(t, m, cmd, s)
 			got := docs260Lines(t, out, "scanner")
-			if len(got) != 1 || got[0] != "<unset>" {
-				t.Errorf("the installer saw %s = %q, want one run with the variable unset", scanner340Env, got)
+			if len(got) != 2 || got[0] != "<unset>" || got[1] != "<unset>" {
+				t.Errorf("the installer saw %s = %q, want the plan run and the update with the variable unset", scanner340Env, got)
 			}
 		})
 	}
 }
 
-// Spec 12: the confirm screen says so, faintly under the image row, only
-// when the record says the scanner is off.
-func TestScanner340_UpdateConfirmShowsAnOffScanner(t *testing.T) {
-	m, _ := newTestUpdateModel(scanner340UpdateDeployment(deploy.ScanModeDisabled), engineRunSeams{})
-	s := screen(m)
-	rows := strings.Split(s, "\n")
-	image := -1
-	for i, r := range rows {
-		if strings.Contains(r, "ghcr.io/tomlawesome") {
-			image = i
-		}
-	}
-	if image < 0 || image+1 >= len(rows) {
-		t.Fatalf("setup: no image row on the confirm screen:\n%s", s)
-	}
-	if !strings.Contains(rows[image+1], scanner340UpdateRow) {
-		t.Errorf("the row after the image row is %q, want %q:\n%s", rows[image+1], scanner340UpdateRow, s)
-	}
-	if !strings.Contains(m.View().Content, style.Tagline.Render(scanner340UpdateRow)) {
-		t.Errorf("the row is not drawn in the faint style")
-	}
-}
-
 func TestScanner340_UpdateConfirmShowsNothingWhenTheScannerIsOn(t *testing.T) {
-	plain, _ := newTestUpdateModel(scanner340UpdateDeployment(""), engineRunSeams{})
-	want := screen(plain)
+	want := screen(confirm340(t, ""))
 	for _, mode := range []string{"", "required"} {
-		m, _ := newTestUpdateModel(scanner340UpdateDeployment(mode), engineRunSeams{})
-		got := screen(m)
+		got := screen(confirm340(t, mode))
 		if strings.Contains(got, "virus scanner") {
 			t.Errorf("ScanMode %q: the confirm screen speaks of the scanner:\n%s", mode, got)
 		}
@@ -85,4 +63,12 @@ func TestScanner340_UpdateConfirmShowsNothingWhenTheScannerIsOn(t *testing.T) {
 			t.Errorf("ScanMode %q: the confirm screen differs from the one without the key:\n%s", mode, got)
 		}
 	}
+}
+
+// confirm340 is Update's confirmation for a record with scanMode, once
+// the plan run has answered (#375).
+func confirm340(t *testing.T, scanMode string) UpdateModel {
+	t.Helper()
+	m, s := newTestUpdateModel(scanner340UpdateDeployment(scanMode), engineRunSeams{prepareEngine: planFirst(nil)})
+	return toConfirmation(t, m, s)
 }

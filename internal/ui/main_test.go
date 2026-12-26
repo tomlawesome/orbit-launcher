@@ -25,6 +25,17 @@ func TestMain(m *testing.M) {
 	if err := os.Mkdir(otherProduction, 0o700); err != nil {
 		panic(err)
 	}
+	// Update opens with a plan run (#375), so a test that opens it without
+	// its own engine seam or script must never reach the real installer:
+	// this stand-in answers the plan run with a plan and fails any other.
+	if os.Getenv(deploy.InstallScriptPathEnv) == "" {
+		stub := filepath.Join(elsewhere, "install.sh")
+		body := "case \" $* \" in *\" --plan \"*) echo '" + testPlanLine + "'; exit 0 ;; esac\nexit 1\n"
+		if err := os.WriteFile(stub, []byte(body), 0o600); err != nil {
+			panic(err)
+		}
+		os.Setenv(deploy.InstallScriptPathEnv, stub)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(elsewhere)
 	// Runs built outside an InstallModel keep their own collected trees.

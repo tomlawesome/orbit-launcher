@@ -132,6 +132,11 @@ func TestGroupB_W1_NonHTTPAddressesOpenNoConnection(t *testing.T) {
 // The 2 s limit holds when the caller's context has no deadline, and
 // when it has a longer one.
 func TestGroupB_W1_TwoSecondLimitHolds(t *testing.T) {
+	// The clock below is too loose to tell 2 s from 20 s, so the figure is
+	// pinned here and the clock only shows that the limit is applied.
+	if healthProbeTimeout != 2*time.Second {
+		t.Errorf("the probe's limit is %v, want 2s", healthProbeTimeout)
+	}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -151,8 +156,12 @@ func TestGroupB_W1_TwoSecondLimitHolds(t *testing.T) {
 		if got != HealthNotResponding {
 			t.Errorf("%s: a server that never answers = %q, want %q", name, got, HealthNotResponding)
 		}
-		if took > 3*time.Second {
-			t.Errorf("%s: the probe took %v, want it to give up at about 2 s", name, took)
+		// The upper bound only has to show the probe gave up on its own
+		// limit and not on the caller's (none, or one minute). A tight
+		// bound measures the runner, not the probe: busy CI runners have
+		// taken 3.8 s.
+		if took > 30*time.Second {
+			t.Errorf("%s: the probe took %v, want it to give up on its own 2 s limit, well before the caller's", name, took)
 		}
 		if took < time.Second {
 			t.Errorf("%s: the probe gave up after %v, want the 2 s limit (not shorter)", name, took)

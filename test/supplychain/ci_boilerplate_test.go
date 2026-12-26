@@ -146,6 +146,9 @@ var addedBy310 = []string{"flake-check"}
 // jobs, so no fixture job's lines change.
 var addedBy322 = []string{"trivy", "golangci-lint", "workflow-lint"}
 
+// addedBy388: readme-picture takes the README pictures when asked.
+var addedBy388 = []string{"readme-picture"}
+
 var variablesAddedBy322 = map[string]bool{
 	"TRIVY_VERSION": true, "TRIVY_SHA256": true,
 	"GOLANGCI_LINT_VERSION": true, "GOLANGCI_LINT_SHA256": true,
@@ -216,6 +219,12 @@ func TestCIJobNamesUnchanged(t *testing.T) {
 		typed[k] = true
 		if !have[k] {
 			t.Errorf("%q, which #322/#323 add, is missing from .gitlab-ci.yml", k)
+		}
+	}
+	for _, k := range addedBy388 {
+		typed[k] = true
+		if !have[k] {
+			t.Errorf("%q, which #388 adds, is missing from .gitlab-ci.yml", k)
 		}
 	}
 	for _, k := range doc.root.keys {
@@ -1349,8 +1358,9 @@ mkdir -p .live/install-script`,
 	},
 }
 
-// #300 gives `fast` 25 minutes: successful runs take 11-15 minutes and
-// 15m timed out twice on a busy host. Applies after #183.
+// #300 gave `fast` 25 minutes, up from 15, and #396 gives it 45: successful
+// runs take 14-19 minutes and 25m ran out twice on a crowded host. Applies
+// after #183.
 var changedBy300 = []struct {
 	jobs     []string
 	key      string
@@ -1360,7 +1370,7 @@ var changedBy300 = []struct {
 		jobs: []string{"fast"},
 		key:  "timeout",
 		old:  `"15m"`,
-		new:  `"25m"`,
+		new:  `"45m"`,
 	},
 }
 
@@ -2189,8 +2199,8 @@ echo "tagging $CI_COMMIT_SHA as $RELEASE_TAG"`,
 	},
 }
 
-// changedBy369: fast gives go test a 20-minute package limit, so test/pty
-// does not time out on a busy runner (#369).
+// changedBy369: fast gives go test its own package limit, so test/pty does
+// not time out on a busy runner (#369; 35 minutes since #396).
 var changedBy369 = []struct {
 	jobs     []string
 	key      string
@@ -2199,7 +2209,21 @@ var changedBy369 = []struct {
 	{
 		jobs: []string{"fast"},
 		old:  "scripts/coverage.sh -race",
-		new:  "scripts/coverage.sh -race -timeout 20m",
+		new:  "scripts/coverage.sh -race -timeout 35m",
+	},
+}
+
+// changedBy389: visual compiles the launcher before the timed suite, so a
+// runner with no saved build cache is slower, not red.
+var changedBy389 = []struct {
+	jobs     []string
+	key      string
+	old, new string
+}{
+	{
+		jobs: []string{"visual"},
+		old:  `  -- bash -c 'npm ci && npx playwright test'`,
+		new:  `  -- bash -c 'npm ci && (cd ../.. && go build -o /dev/null ./cmd/orbit-launcher) && npx playwright test'`,
 	},
 }
 
@@ -2302,7 +2326,7 @@ sh scripts/ci/release-tag-check.sh "${RELEASE_TAG#v}" "$(git ls-remote --tags or
 const variableAddedBy183 = "FEDORA_IMAGE"
 
 // applyChangedOnPurpose rewrites one ce4b412 job's keys the way #216, then
-// #198, then #241, then #273, then #264, then #236, then #195, then #292, then #277, then #193, then #263, then the token review, then #183, then #300, then #298, then #301, then #303, then #307, then #306, then the second audit round, then #114, #113 and #359 do. Each rewrite for this job must
+// #198, then #241, then #273, then #264, then #236, then #195, then #292, then #277, then #193, then #263, then the token review, then #183, then #300, then #298, then #301, then #303, then #307, then #306, then the second audit round, then #114, #113, #359 and #389 do. Each rewrite for this job must
 // match exactly once; a key it names that the job lacks is a failure too (bar
 // the additions changedBy264 declares), so no entry can go unused.
 func applyChangedOnPurpose(t *testing.T, job string, keys map[string]string) {
@@ -2336,6 +2360,7 @@ func applyChangedOnPurpose(t *testing.T, job string, keys map[string]string) {
 	all = append(all, changedBy359...)
 	all = append(all, changedBy368...)
 	all = append(all, changedBy369...)
+	all = append(all, changedBy389...)
 	for _, r := range all {
 		applies := false
 		for _, j := range r.jobs {

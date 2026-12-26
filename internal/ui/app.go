@@ -22,6 +22,7 @@ const (
 	appStateUpdate
 	appStateConfigure
 	appStateSuccess
+	appStateMaintenance
 )
 
 // AppModel is the root model: it starts at the splash screen and, once a
@@ -35,6 +36,7 @@ type AppModel struct {
 	splash        SplashModel
 	remove        RemoveModel
 	repair        RepairModel
+	maintenance   MaintenanceModel
 	install       InstallModel
 	// collected is the guided configuration this launcher session has
 	// collected (collectedConfig): it outlives one Install flow, so
@@ -50,8 +52,9 @@ type AppModel struct {
 	// returns to the menu) is built exactly like the first one.
 	version     string
 	updateCheck func(context.Context) (string, bool, error)
-	// lookupTarget is the Update confirm's release lookup (#336); nil
-	// asks nothing (see WithTargetLookup).
+	// lookupTarget is Configure's release lookup (#336); nil asks
+	// nothing (see WithTargetLookup). Update reads its release from the
+	// plan run instead (#375).
 	lookupTarget  func(context.Context) (release.Target, error)
 	healthProbe   func(ctx context.Context, healthURL string) deploy.HealthReason
 	detectOnStart bool
@@ -152,7 +155,7 @@ func (m AppModel) WithUpdateCheck(fn func(context.Context) (version string, hasU
 	return m
 }
 
-// WithTargetLookup opts the Update confirm screen into naming the
+// WithTargetLookup opts Configure's confirmation into naming the
 // release it would install, using fn (in production,
 // internal/release.ResolveTarget). Like WithUpdateCheck, no constructor
 // enables it, so tests never touch the network.
@@ -424,6 +427,10 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		updated, cmd := m.configure.Update(msg)
 		m.configure = updated.(ConfigureModel)
 		return m.watchOutcome(m.configure.Outcome(), cmd)
+	case appStateMaintenance:
+		updated, cmd := m.maintenance.Update(msg)
+		m.maintenance = updated.(MaintenanceModel)
+		return m.watchOutcome(m.maintenance.Outcome(), cmd)
 	case appStateSuccess:
 		updated, cmd := m.success.Update(msg)
 		m.success = updated.(SuccessModel)
@@ -470,6 +477,10 @@ func (m AppModel) watchOutcome(o flowOutcome, cmd tea.Cmd) (tea.Model, tea.Cmd) 
 			// Only a fresh install ends with optional services still
 			// starting; an update fails on them instead.
 			m.success.serviceNotes = m.install.run.ServiceNotes
+		}
+		if m.state == appStateUpdate {
+			// The backup an update took, first in the notes (#376).
+			m.success.serviceNotes = m.update.run.ServiceNotes
 		}
 		if o.MailRetired {
 			m.success.serviceNotes = append(m.success.serviceNotes, mailRetiredNote)
@@ -568,6 +579,16 @@ func (m AppModel) updateSplash(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(sizeCmd, m.remove.Init())
 	case "Repair":
 		return m.startRepair()
+	case "Maintenance":
+		dir := m.resolvedTargetDir()
+		deployment, err := deploy.Detect(dir)
+		m.maintenance = NewMaintenanceModel(deployment, dir, m.version)
+		m.maintenance.detectErr = err
+		m.maintenance.engineRunSeams = m.flowSeams
+		m.maintenance.send = m.flowSend
+		m.maintenance.probe = m.healthProbe
+		m.state = appStateMaintenance
+		return m, tea.Batch(sizeCmd, m.maintenance.Init())
 	case "Install":
 		m.install = NewInstallModel(m.resolvedTargetDir(), m.version)
 		if m.collected == nil {
@@ -596,8 +617,6 @@ func (m AppModel) updateSplash(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.update.detectErr = err
 		m.update.seams = m.flowSeams
 		m.update.send = m.flowSend
-		m.update.lookupInstalledAt = m.flowInstalledAt
-		m.update.lookupTarget = m.lookupTarget
 		if otherFolder && deployment != nil {
 			m.update = m.update.refuseOtherFolder(mismatch)
 		}
@@ -647,6 +666,8 @@ func (m AppModel) screen() tea.View {
 		return m.update.View()
 	case appStateConfigure:
 		return m.configure.View()
+	case appStateMaintenance:
+		return m.maintenance.View()
 	case appStateSuccess:
 		return m.success.View()
 	}

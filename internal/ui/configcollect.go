@@ -703,6 +703,15 @@ func (r engineRun) adoptAndRetry() (engineRun, tea.Cmd) {
 	if adopt == nil {
 		adopt = deploy.AdoptConfig
 	}
+	if r.planHeld {
+		// The settings an update's plan named missing are collected
+		// (#375): their answers are held (holdAnswer) for the apply
+		// run's machine prompts, and the tree is dropped unadopted, so
+		// nothing reaches the folder before the person says Yes.
+		r.cfg.close()
+		r.releaseRunFiles()
+		return r.readyPlan(), nil
+	}
 	configTree := r.cfg.plan.configTree
 	if r.action == deploy.ActionUpdate || folderHasOwnConfig(r.targetDir) {
 		targetDir := r.targetDir
@@ -785,6 +794,9 @@ func (r engineRun) handleConfigSignInModeKey(msg tea.KeyPressMsg) (engineRun, te
 // first (#314): keys wait while it runs, then work its decision menu.
 func (r engineRun) handleConfigKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 	if msg.Code == tea.KeyEsc {
+		if r.answering {
+			return r.stopFromPrompt()
+		}
 		return r.cancelConfigToMenu()
 	}
 	switch {
@@ -801,7 +813,7 @@ func (r engineRun) handleConfigKey(msg tea.KeyPressMsg) (engineRun, tea.Cmd) {
 	if field == "APP_URL" && r.cfg.stdin != nil {
 		r.cfg.origin = answer
 	}
-	return r, nil
+	return r.holdAnswer(field, answer), nil
 }
 
 // promptWords maps protocol field names to the same human labels

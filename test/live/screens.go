@@ -45,6 +45,12 @@ var (
 	// Compose project (#321). The launcher under test alone draws it, with
 	// no older wording beside it.
 	screenInstallOtherProject = []string{"There is already an Orbit on this machine"}
+	// The Update confirmation (#375): the question and its first row, the
+	// only things a leg matches on it. The caret starts on Yes, so Enter
+	// says it. Its paragraph and the stopped screens' sentences are being
+	// reworded and are never matched.
+	updateConfirmQuestion = "Start the update?"
+	updateConfirmYes      = "Yes"
 )
 
 // inConsolePromptMarker is the guidance line the launcher prints under

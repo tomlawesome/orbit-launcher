@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,22 +102,34 @@ func TestSplashProbe_ServicesAreReadOnEveryAnswer(t *testing.T) {
 
 // Case 4: the two reads run in parallel.
 func TestSplashProbe_TheTwoReadsRunInParallel(t *testing.T) {
+	// No stopwatch (#382): each read says it has started, then waits for the
+	// other to start. Reads run one after the other would wait for ever, so
+	// a long limit turns that into a failure instead of a hang.
 	m, _ := probeModel(t, "")
+	healthStarted, statesStarted := make(chan struct{}), make(chan struct{})
+	var alone atomic.Int32
+	overlap := func(mine, other chan struct{}) {
+		close(mine)
+		select {
+		case <-other:
+		case <-time.After(30 * time.Second):
+			alone.Add(1)
+		}
+	}
 	m.healthProbe = func(context.Context, string) deploy.HealthReason {
-		time.Sleep(300 * time.Millisecond)
+		overlap(healthStarted, statesStarted)
 		return deploy.HealthResponding
 	}
 	m.serviceStates = func(string) ([]deploy.ServiceState, error) {
-		time.Sleep(300 * time.Millisecond)
+		overlap(statesStarted, healthStarted)
 		return allRunning(3), nil
 	}
-	start := time.Now()
 	msg, ok := m.probeHealthCmd()().(healthResultMsg)
 	if !ok {
 		t.Fatal("not a healthResultMsg")
 	}
-	if took := time.Since(start); took >= 500*time.Millisecond {
-		t.Errorf("message took %s, want under 500ms (reads in parallel)", took)
+	if n := alone.Load(); n != 0 {
+		t.Errorf("%d read(s) never saw the other start, want the two reads in parallel", n)
 	}
 	if !msg.counted || msg.reason != deploy.HealthResponding {
 		t.Errorf("message = %+v, want both reads in it", msg)

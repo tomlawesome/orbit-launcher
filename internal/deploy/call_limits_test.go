@@ -112,8 +112,8 @@ func TestProbeHealth_GivesUpOnItsOwnWithoutACallerDeadline(t *testing.T) {
 		if reason == HealthResponding {
 			t.Error("a server that never answered read as alive")
 		}
-	case <-time.After(6 * time.Second):
-		t.Fatal("ProbeHealth is still waiting after 6s with no caller deadline: it has no limit of its own")
+	case <-time.After(30 * time.Second):
+		t.Fatal("ProbeHealth is still waiting after 30s with no caller deadline: it has no limit of its own")
 	}
 }
 
@@ -342,8 +342,8 @@ func TestInstalledAt_GivesUpOnItsOwnWhenDockerHangs(t *testing.T) {
 		if !got.IsZero() {
 			t.Errorf("InstalledAt = %v from a docker that never answered; want the zero time", got)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("InstalledAt is still waiting after 10s with no caller deadline: the Docker query has no limit of its own")
+	case <-time.After(30 * time.Second):
+		t.Fatal("InstalledAt is still waiting after 30s with no caller deadline: the Docker query has no limit of its own")
 	}
 }
 
@@ -360,7 +360,7 @@ func TestUnownedDatabaseVolumes_GivesUpOnItsOwnWhenDockerHangs(t *testing.T) {
 		if len(got) != 0 {
 			t.Errorf("UnownedDatabaseVolumes = %+v from a docker that never answered; want none", got)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("UnownedDatabaseVolumes is still waiting after 10s with no caller deadline: the Docker query has no limit of its own")
+	case <-time.After(30 * time.Second):
+		t.Fatal("UnownedDatabaseVolumes is still waiting after 30s with no caller deadline: the Docker query has no limit of its own")
 	}
 }

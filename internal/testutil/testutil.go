@@ -44,6 +44,8 @@ func CountingScriptSource(t testing.TB) *atomic.Int32 {
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("ORBIT_LAUNCHER_INSTALL_SCRIPT_URL", server.URL+"/scripts/install.sh")
+	// A local install.sh would be read in place of the fetch it counts.
+	t.Setenv("ORBIT_LAUNCHER_INSTALL_SCRIPT_PATH", "")
 	return &requests
 }
 

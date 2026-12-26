@@ -286,7 +286,7 @@ func TestGitHubVisualJobRunsInThePinnedPlaywrightImage(t *testing.T) {
 func TestGitHubTimeoutsMatchGitLab(t *testing.T) {
 	ci := readRepoFile(t, ".gitlab-ci.yml")
 	for _, c := range []struct{ job, file, minutes string }{
-		{"fast", "ci.yml", "25"}, // #300: 15m timed out on a busy host
+		{"fast", "ci.yml", "45"}, // #300, #396: 15m and then 25m ran out on a busy host
 		{"visual", "visual-regression.yml", "15"},
 	} {
 		block := regexp.MustCompile(`(?ms)^` + c.job + `:\n(.*?)^\S`).FindStringSubmatch(ci)
