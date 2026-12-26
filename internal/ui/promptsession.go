@@ -37,7 +37,10 @@ type promptSession struct {
 	// sawPrompt records that the engine spoke the protocol at all:
 	// configuration tells a legacy configure.sh apart by its absence.
 	sawPrompt bool
-	input     inputLine
+	// ended is the last line taken having closed the field for good: an
+	// accept or the engine's give-up, not a rejection that asks again.
+	ended bool
+	input inputLine
 }
 
 // applyLine takes one line of the engine's output. ok is false when the
@@ -47,6 +50,7 @@ func (s promptSession) applyLine(text string) (_ promptSession, ok bool) {
 	if !ok {
 		return s, false
 	}
+	s.ended = false
 	switch p := parsed.(type) {
 	case engine.Prompt:
 		prompt := p
@@ -63,11 +67,13 @@ func (s promptSession) applyLine(text string) (_ promptSession, ok bool) {
 		// An accepted field is no longer being asked for, so a later
 		// give-up must not name it.
 		s.last = ""
+		s.ended = true
 	case engine.PromptAbort:
 		// The engine gives up (third rejection or closed input) and
 		// exits through its refusal path.
 		s.aborted = p.Field
 		s.prompt = nil
+		s.ended = true
 	}
 	return s, true
 }
@@ -112,6 +118,15 @@ func (s promptSession) asking() (field, answer string) {
 		return "", ""
 	}
 	return s.prompt.Field, s.input.String()
+}
+
+// attempt is the open prompt's attempt number (1-based), 0 with none
+// open.
+func (s promptSession) attempt() int {
+	if s.prompt == nil {
+		return 0
+	}
+	return s.prompt.Attempt
 }
 
 // hold freezes the answer while a flow checks it: drawn without a

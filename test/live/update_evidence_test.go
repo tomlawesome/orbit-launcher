@@ -49,6 +49,28 @@ func TestParseContainerCreatesRefusesAGarbledLine(t *testing.T) {
 	}
 }
 
+func TestParseContainerCreatesReadsOneOff(t *testing.T) {
+	line := func(oneoff string) string {
+		attr := ""
+		if oneoff != "" {
+			attr = `,"com.docker.compose.oneoff":"` + oneoff + `"`
+		}
+		return `{"Type":"container","Action":"create","Actor":{"ID":"aaa","Attributes":{"image":"` + oldRef + `","name":"orbit-backup-engine-1","com.docker.compose.project":"orbit-live-1"` + attr + `}},"scope":"local","time":1791303931,"timeNano":1791303931000000001}` + "\n"
+	}
+	for _, c := range []struct {
+		label string
+		want  bool
+	}{{"True", true}, {"False", false}, {"", false}} {
+		got, err := parseContainerCreates(strings.NewReader(line(c.label)))
+		if err != nil || len(got) != 1 {
+			t.Fatalf("label %q: got %+v, err %v", c.label, got, err)
+		}
+		if got[0].OneOff != c.want {
+			t.Errorf("label %q: OneOff = %v, want %v", c.label, got[0].OneOff, c.want)
+		}
+	}
+}
+
 func TestDigestOf(t *testing.T) {
 	for _, c := range []struct{ ref, want string }{
 		{newRef, newDigest},
@@ -146,6 +168,90 @@ func TestJudgeConfigureImage(t *testing.T) {
 	t.Run("the same image on both sides proves nothing", func(t *testing.T) {
 		if _, err := judgeConfigureImage([]containerCreate{oneOff(15*time.Second, newRef)}, from, to, updated, updated); err == nil {
 			t.Fatal("expected an error when the old and new images are the same")
+		}
+	})
+}
+
+func TestJudgeConfigureImage_OldVersionBackup(t *testing.T) {
+	base := time.Unix(1791303900, 0)
+	from, to := base.Add(10*time.Second), base.Add(20*time.Second)
+	old := imageIdentity{Digest: oldDigest}
+	updated := imageIdentity{Digest: newDigest}
+	at := func(d time.Duration) time.Time { return base.Add(d) }
+	configure := func(d time.Duration) containerCreate {
+		return containerCreate{At: at(d), Image: newRef, Name: "one-off", OneOff: true}
+	}
+	backup := func(d time.Duration) containerCreate {
+		return containerCreate{At: at(d), Image: oldRef, Name: "orbit-backup-engine-44435", Project: "orbit-live-1", OneOff: true}
+	}
+	with := func(c containerCreate, f func(*containerCreate)) containerCreate {
+		f(&c)
+		return c
+	}
+	after := 25 * time.Second
+
+	t.Run("the real order of a live run passes", func(t *testing.T) {
+		creates := []containerCreate{
+			{At: at(2 * time.Second), Image: newRef, Name: "orbit-update-preflight-1", Project: "orbit-live-1", OneOff: true},
+			{At: at(3 * time.Second), Image: newRef, Name: "orbit-update-measure-1", Project: "orbit-live-1", OneOff: true},
+			configure(8 * time.Second),
+			configure(12 * time.Second),
+			configure(16 * time.Second),
+			{At: at(21 * time.Second), Image: newRef, Name: "orbit-update-measure-2", Project: "orbit-live-1", OneOff: true},
+			{At: at(25 * time.Second), Image: oldRef, Name: "orbit-backup-engine-44435", Project: "orbit-live-1", OneOff: true},
+			{At: at(26 * time.Second), Image: oldRef, Name: "orbit-backup-engine-44926", Project: "orbit-live-1", OneOff: true},
+			configure(30 * time.Second),
+			{At: at(31 * time.Second), Image: newRef, Name: "svc", Project: "orbit-live-1"},
+		}
+		summary, err := judgeConfigureImage(creates, from, to, old, updated)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(summary, "backup one-offs (2)") {
+			t.Errorf("summary %q should give the 2 allowed backup containers and say backup", summary)
+		}
+	})
+
+	for _, c := range []struct {
+		name string
+		bad  containerCreate
+	}{
+		{"a wrong name", with(backup(after), func(c *containerCreate) { c.Name = "orbit-restore-engine-44435" })},
+		{"a suffix with letters", with(backup(after), func(c *containerCreate) { c.Name = "orbit-backup-engine-44a35" })},
+		{"an empty suffix", with(backup(after), func(c *containerCreate) { c.Name = "orbit-backup-engine-" })},
+		{"a prefix before the name", with(backup(after), func(c *containerCreate) { c.Name = "x-orbit-backup-engine-44435" })},
+		{"not a one-off", with(backup(after), func(c *containerCreate) { c.OneOff = false })},
+		{"no project", with(backup(after), func(c *containerCreate) { c.Project = "" })},
+		{"created before the window", with(backup(after), func(c *containerCreate) { c.At = at(5 * time.Second) })},
+		{"created inside the window", with(backup(after), func(c *containerCreate) { c.At = at(15 * time.Second) })},
+		{"created exactly at to", with(backup(after), func(c *containerCreate) { c.At = to })},
+	} {
+		t.Run("refused with "+c.name, func(t *testing.T) {
+			_, err := judgeConfigureImage([]containerCreate{configure(15 * time.Second), c.bad}, from, to, old, updated)
+			if err == nil || !strings.Contains(err.Error(), "old image") {
+				t.Fatalf("error = %v, want one containing %q", err, "old image")
+			}
+		})
+	}
+
+	t.Run("an allowed backup beside another old-image container names only the other", func(t *testing.T) {
+		other := containerCreate{At: at(26 * time.Second), Image: oldRef, Name: "stray_one", Project: "orbit-live-1"}
+		_, err := judgeConfigureImage([]containerCreate{configure(15 * time.Second), backup(after), other}, from, to, old, updated)
+		if err == nil || !strings.Contains(err.Error(), "old image") {
+			t.Fatalf("error = %v, want one containing %q", err, "old image")
+		}
+		if !strings.Contains(err.Error(), "stray_one") {
+			t.Errorf("error should name the other container: %v", err)
+		}
+		if strings.Contains(err.Error(), "orbit-backup-engine-44435") {
+			t.Errorf("error should not name the allowed backup: %v", err)
+		}
+	})
+
+	t.Run("allowed backups do not stand in for the configure one-off", func(t *testing.T) {
+		_, err := judgeConfigureImage([]containerCreate{backup(after), backup(26 * time.Second)}, from, to, old, updated)
+		if err == nil || !strings.Contains(err.Error(), "no configure one-off") {
+			t.Fatalf("error = %v, want one containing %q", err, "no configure one-off")
 		}
 	})
 }

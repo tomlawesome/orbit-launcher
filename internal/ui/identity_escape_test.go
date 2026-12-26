@@ -24,7 +24,7 @@ import (
 
 var identityWidths = []int{80, 120}
 
-// identityConfirmScreens draws both confirm screens for d at width, once
+// identityConfirmScreens draws Remove's confirm screen for d at width, once
 // the install date (zero = not yet known) has arrived.
 func identityConfirmScreens(t *testing.T, d *deploy.Deployment, installedAt time.Time, width int) map[string]string {
 	t.Helper()
@@ -40,12 +40,8 @@ func identityConfirmScreens(t *testing.T, d *deploy.Deployment, installedAt time
 		t.Fatalf("remove state = %v, want the confirm screen", rm.state)
 	}
 
-	um, _ := newTestUpdateModel(d, engineRunSeams{})
-	um, _ = updateAs(t, um, msgs...)
-	if um.state != updateStateConfirm {
-		t.Fatalf("update state = %v, want the confirm screen", um.state)
-	}
-	return map[string]string{"Remove": screen(rm), "Update": screen(um)}
+	// Update's confirmation names no host since #375: it shows the plan.
+	return map[string]string{"Remove": screen(rm)}
 }
 
 // identityStray names the first rune on s that is a control or format
@@ -172,17 +168,6 @@ func identitySuccessScreen(t *testing.T, appURL string, width int) string {
 	return screen(m)
 }
 
-// identityUpdateScreen draws Update's confirm screen for d at width.
-func identityUpdateScreen(t *testing.T, d *deploy.Deployment, width int) string {
-	t.Helper()
-	um, _ := newTestUpdateModel(d, engineRunSeams{})
-	um, _ = updateAs(t, um, tea.WindowSizeMsg{Width: width, Height: 40})
-	if um.state != updateStateConfirm {
-		t.Fatalf("update state = %v, want the confirm screen", um.state)
-	}
-	return screen(um)
-}
-
 // identitySplashFoot draws the splash with a detected deployment whose
 // applied version is orbitVersion, and returns the whole screen and its
 // last row (the foot).
@@ -255,73 +240,6 @@ func TestIdentityEscape_SuccessScreenOpensTheRawAppURL(t *testing.T) {
 	m, _ = updateAs(t, m, key(tea.KeyEnter)) // Get into Orbit is the default row
 	if opened != raw {
 		t.Errorf("open received %q, want the raw value %q", opened, raw)
-	}
-}
-
-// FR3-1b (a). An image holding ESC and CR shows as text, on one row.
-func TestIdentityEscape_UpdateImageLineControlRunesShowAsEscapes(t *testing.T) {
-	const want = `ghcr.io/tomlawesome/orbit:v0.3.0\x1b[2J\rEVIL`
-	d := &deploy.Deployment{TargetDir: "/opt/orbit", AppURL: "https://mail.example.com",
-		Image: "ghcr.io/tomlawesome/orbit:v0.3.0\x1b[2J\rEVIL@sha256:abc"}
-	for _, width := range identityWidths {
-		got := identityUpdateScreen(t, d, width)
-		if r := identityStray(got); r != 0 {
-			t.Errorf("Update at %d columns: %U reached the screen:\n%q", width, r, got)
-		}
-		if rows := identityRowsWith(got, want); len(rows) != 1 {
-			t.Errorf("Update at %d columns: %d rows hold %s, want exactly 1:\n%q", width, len(rows), want, got)
-		}
-	}
-}
-
-// FR3-1b (b). A format rune in the image shows as its escape.
-func TestIdentityEscape_UpdateImageLineFormatRuneShowsAsEscape(t *testing.T) {
-	const want = `ghcr.io/tomlawesome/orbit:v0.3.0\u202eEVIL`
-	d := &deploy.Deployment{TargetDir: "/opt/orbit", AppURL: "https://mail.example.com",
-		Image: "ghcr.io/tomlawesome/orbit:v0.3.0\u202eEVIL@sha256:abc"}
-	for _, width := range identityWidths {
-		got := identityUpdateScreen(t, d, width)
-		if r := identityStray(got); r != 0 {
-			t.Errorf("Update at %d columns: %U reached the screen:\n%q", width, r, got)
-		}
-		if !strings.Contains(got, want) {
-			t.Errorf("Update at %d columns: screen lacks the escaped text %s:\n%q", width, want, got)
-		}
-	}
-}
-
-// FR3-1b (c). An ordinary image shows with its digest cut, as before.
-func TestIdentityEscape_UpdateImageLineOrdinaryImageIsUnchanged(t *testing.T) {
-	d := &deploy.Deployment{TargetDir: "/opt/orbit", AppURL: "https://mail.example.com",
-		Image: "ghcr.io/tomlawesome/orbit:v0.3.0@sha256:0123456789abcdef"}
-	for _, width := range identityWidths {
-		got := identityUpdateScreen(t, d, width)
-		rows := identityRowsWith(got, "ghcr.io/tomlawesome/orbit:v0.3.0")
-		if len(rows) != 1 {
-			t.Fatalf("Update at %d columns: %d rows hold the image, want 1:\n%s", width, len(rows), got)
-		}
-		if strings.Contains(got, "sha256") || strings.Contains(got, "@") {
-			t.Errorf("Update at %d columns: the digest must stay cut:\n%s", width, got)
-		}
-	}
-}
-
-// FR3-1b. The digest is cut from the raw value first, so a control rune
-// inside the digest is gone with it and is not shown as an escape.
-func TestIdentityEscape_UpdateImageLineDigestIsCutBeforeEscaping(t *testing.T) {
-	d := &deploy.Deployment{TargetDir: "/opt/orbit", AppURL: "https://mail.example.com",
-		Image: "ghcr.io/tomlawesome/orbit:v0.3.0@sha256:ab\x1b[2Jcd"}
-	for _, width := range identityWidths {
-		got := identityUpdateScreen(t, d, width)
-		if r := identityStray(got); r != 0 {
-			t.Errorf("Update at %d columns: %U reached the screen:\n%q", width, r, got)
-		}
-		if strings.Contains(got, "sha256") || strings.Contains(got, `\x1b`) {
-			t.Errorf("Update at %d columns: the cut digest leaked onto the screen:\n%q", width, got)
-		}
-		if !strings.Contains(got, "ghcr.io/tomlawesome/orbit:v0.3.0") {
-			t.Errorf("Update at %d columns: screen lacks the image:\n%q", width, got)
-		}
 	}
 }
 

@@ -144,12 +144,7 @@ func startApp(stdout, stderr io.Writer) int {
 	// files still waiting on a configuration import is finished before
 	// the process exits, or it would die half done (#277).
 	ui.FinishDeferredCleanup()
-	if err == nil && interrupted() {
-		// An interrupt from outside still ends the launcher as one, as
-		// it did when Bubble Tea's handler turned it into ErrInterrupted;
-		// it only waits for the stop to clean up first.
-		err = tea.ErrInterrupted
-	}
+	err = runError(err, interrupted())
 	if err != nil {
 		fmt.Fprintln(stderr, "orbit-launcher:", err)
 		if app, ok := final.(ui.AppModel); ok && app.ExitNote() != "" {

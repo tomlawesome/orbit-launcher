@@ -59,7 +59,7 @@ test.beforeAll(async () => {
   prepareFolder();
   port = await findFreePort();
 
-  ttyd = spawn("ttyd", ["-p", String(port), "-W", binPath], {
+  ttyd = spawn("ttyd", ["-i", "lo", "-p", String(port), "-W", binPath], {
     stdio: "pipe",
     cwd: folder,
     // The same hermeticity switches as splash.spec.ts, for the same

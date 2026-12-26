@@ -212,9 +212,12 @@ func startStraightFlowUntil(t *testing.T, name string, seams engineRunSeams, wha
 		f.model = m
 	case "Update":
 		var m UpdateModel
+		// The plan run answers first; the refusal is the apply run's (#375).
+		seams.prepareEngine = planFirst(seams.prepareEngine)
 		m, queue = newTestUpdateModel(testDeployment(), seams)
+		m = toConfirmation(t, m, queue)
 		var updated tea.Model
-		updated, cmd = m.Update(key(tea.KeyEnter))
+		updated, cmd = m.Update(key(tea.KeyEnter)) // Yes
 		f.model = updated
 	default:
 		t.Fatalf("unknown flow %q", name)
@@ -713,7 +716,7 @@ type gate struct {
 
 func newGate() *gate {
 	g := &gate{ch: make(chan struct{})}
-	time.AfterFunc(3*time.Second, func() { g.once.Do(func() { g.fallback.Store(true); close(g.ch) }) })
+	time.AfterFunc(driveDeadline, func() { g.once.Do(func() { g.fallback.Store(true); close(g.ch) }) })
 	return g
 }
 
@@ -723,7 +726,7 @@ func (g *gate) timedOut() bool { return g.fallback.Load() }
 
 func waitCount(t *testing.T, n *atomic.Int32, what string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(driveDeadline)
 	for n.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

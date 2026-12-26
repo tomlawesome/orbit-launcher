@@ -80,11 +80,12 @@ const (
 // changed.
 //
 // The evidence is `docker events`: every container created during the
-// update, recorded as it happens. None may come from the old image, and at
-// least one one-off must come from the new image in the stretch where only
-// the launcher runs anything: from leaving the configuration screen to the
-// secret prompt. Against an Orbit without the .orbit-image pin, configure.sh
-// in the tree runs the image the seeded .env-orbit names, and this fails.
+// update, recorded as it happens. None may come from the old image but the
+// old version's own backup, taken once the update is confirmed. At least one
+// one-off must come from the new image in the stretch where only the launcher
+// runs anything: from leaving the configuration screen to the secret prompt.
+// Against an Orbit without the .orbit-image pin, configure.sh in the tree
+// runs the image the seeded .env-orbit names, and this fails.
 func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker not available")
@@ -255,39 +256,127 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		session.choose("Exit")
 	})
 
+	// The data goes into the earlier release once, before the first update
+	// attempt, and both attempts are held to it (#324, #377).
+	var sentinels updateSentinels
+	seeded := false
+	seedOnce := func(t *testing.T) {
+		t.Helper()
+		if !seeded {
+			sentinels = seedUpdateSentinels(t, dir)
+			seeded = true
+		}
+	}
+	var rolledBackBackup string // the backup the forced-unhealthy update kept
+	rollbackBroke := false      // the rollback step left the install unfit to update: wrong image, unhealthy or data changed
+
+	// The forced-unhealthy update (#377): the update runs, the new version is
+	// killed as it starts, the installer's own health gate fails it and rolls
+	// back, and the previous release is running again with its data. See
+	// appKiller for why the fault is honest. It runs before the update that
+	// succeeds so one earlier install serves both.
+	t.Run("UpdateRollsBack", func(t *testing.T) {
+		if !installed {
+			t.Skip("the earlier install did not run or failed; nothing to update")
+		}
+		seedOnce(t)
+		project := liveProjectName(dir)
+		oldVersion := readManifestVersion(t, firstManifest)
+		snapshot := func() map[string]string {
+			snap, err := snapshotFiles(dir, ".env-orbit", "docker-compose.yml", "scripts")
+			if err != nil {
+				t.Fatalf("hash the deployment's files: %v", err)
+			}
+			return snap
+		}
+		before := snapshot()
+		script, transcript := installerWrapper(t)
+		killer := killNewApp(t, project, newDigest)
+
+		session := startLiveEnv(t, binPath, dir, "ORBIT_LAUNCHER_INSTALL_SCRIPT_PATH="+script)
+		fqdn := strings.TrimPrefix(appURL, "https://")
+		session.mustSoonScreen("Install", fqdn)
+		session.choose("Update")
+		confirmUpdate(t, session)
+
+		// The update ends on a stopped screen, never the success screen.
+		screen := session.expectWithin("expected the update to stop after the rollback",
+			vtscreen.ContainsAny(append([]string{"Get into Orbit"}, screenStopped...)...))
+		if strings.Contains(screen, "Get into Orbit") {
+			t.Fatalf("the update succeeded although the new version was killed at every start. Screen:\n%s", screen)
+		}
+		kills := killer.finish()
+		if len(kills) == 0 {
+			t.Fatalf("the injector never found the new version's orbit-app container to kill, so nothing was forced unhealthy and this leg proves nothing. docker ps last showed %s. Screen:\n%s", killer.lastSeen(), screen)
+		}
+		t.Logf("forced unhealthy: killed %d new-version container(s): %v", len(kills), kills)
+
+		ev := installerEvidence(t, transcript)
+		for _, problem := range rollbackProblems(ev, oldDigest, newDigest) {
+			t.Error(problem)
+		}
+		rolledBackBackup = ev.BackupPath
+		if problem := backupFileProblem(ev.BackupPath); problem != "" {
+			t.Error(problem)
+		} else {
+			backupVerifies(t, dir, project, ev.BackupPath)
+		}
+		// Only these three decide whether the install is fit to update: a
+		// wording or evidence mismatch above must not hide the update leg.
+		if !assertRunningImage(t, project, oldDigest, newDigest) {
+			rollbackBroke = true
+		}
+		if got := deployedImage(t, dir); got != oldRef {
+			t.Errorf("after the rollback the deployment records ORBIT_IMAGE=%q, want the earlier release's %q", got, oldRef)
+		}
+		for _, lost := range lostOrChanged(before, snapshot()) {
+			t.Errorf("after the rollback the previous files are not back: %s", lost)
+		}
+		assertNoLeftovers(t, dir)
+		if !checkRunningApp(t, dir, project, oldVersion, "the rollback") {
+			rollbackBroke = true
+		}
+		for _, problem := range sentinelChanges(sentinels, readUpdateSentinels(t, dir)) {
+			t.Error(problem)
+			rollbackBroke = true
+		}
+	})
+
 	t.Run("Update", func(t *testing.T) {
 		if !installed {
 			t.Skip("the earlier install did not run or failed; nothing to update")
 		}
+		if rollbackBroke {
+			t.Skip("the rollback step left the deployment unusable; updating it proves nothing")
+		}
 		// Before the secret is emptied, so the earlier release is still
 		// whole and healthy while the household's data goes in (#324).
-		sentinels := seedUpdateSentinels(t, dir)
+		seedOnce(t)
 		emptyOIDCSecret(t, dir)
+		script, transcript := installerWrapper(t)
 
 		old := imageIdentity{Digest: oldDigest, ID: localImageID(t, oldRef)}
 		updated := imageIdentity{Digest: newDigest}
 		recorder := recordContainerCreates(t)
 
-		session := startLive(t, binPath, dir)
+		session := startLiveEnv(t, binPath, dir, "ORBIT_LAUNCHER_INSTALL_SCRIPT_PATH="+script)
 		fqdn := strings.TrimPrefix(appURL, "https://")
 		// Chosen by digit, for the caret race removeAndAssertCleanup explains.
 		session.mustSoonScreen("Install", fqdn)
 		session.choose("Update")
-		session.mustSoon("Pull the latest Orbit and update this deployment")
-		session.send("\r") // Update Orbit, selected by default
 		if _, err := session.expectWithinBudget("expected the mission console", session.screenBudget, vtscreen.ContainsAny(
 			"Contacting the engine", "ORBIT · Update", "How will people sign in?", "OIDC client secret", "Update stopped")); err != nil {
 			t.Fatalf("expected the mission console: %v", err)
 		}
 
-		// The engine's configuration refusal goes straight into guided
-		// configuration (#251): no screen to dismiss, no key pressed. From
-		// here until the secret prompt only the launcher runs anything:
-		// install.sh's first attempt has exited, and the second starts only
-		// once the secret is in. The guided session's title shows as soon
-		// as the refusal lands, so the window opens after that attempt.
+		// The plan names the missing secret, and guided configuration opens
+		// by itself (#251, #393): no screen to dismiss, no key pressed. From
+		// here until the secret prompt only the launcher runs anything: both
+		// plan runs have ended, and the apply run starts only after Yes. The
+		// guided session's title shows once the second plan run has ended,
+		// so the window opens after it.
 		session.expectWithin("expected the guided configuration after the refusal",
-			vtscreen.ContainsAny("Orbit needs your configuration", "Update stopped", "Get into Orbit"))
+			vtscreen.ContainsAny("Orbit needs your configuration", "OIDC client secret", "Update stopped", "Get into Orbit"))
 		from := time.Now()
 		screen := session.expectWithin("expected the in-console OIDC client secret prompt",
 			vtscreen.ContainsAny("OIDC client secret", "Update stopped", "How will people sign in?", "Get into Orbit"))
@@ -303,13 +392,16 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 			t.Fatalf("the launcher did not ask for the OIDC client secret (the only field the update should need); evidence: %v. Screen:\n%s", verdict, screen)
 		}
 		session.send(secret + "\r")
+		// The plan ran again with the answers held; now the confirmation (#375).
+		confirmUpdate(t, session)
 		acceptMenusUntil(t, session, "Get into Orbit")
 
 		summary, err := judgeConfigureImage(recorder.stop(t), from, to, old, updated)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err) // the checks below still say whether the update worked
+		} else {
+			t.Log(summary)
 		}
-		t.Log(summary)
 
 		if got := digestOf(deployedImage(t, dir)); got != newDigest {
 			t.Errorf("after the update the deployment records image digest %q, want the current release's %s", got, newDigest)
@@ -317,6 +409,20 @@ func TestLive_UpdateReconfiguresOnTheNewImage(t *testing.T) {
 		waitHealthy(t, session)
 		checkUpdateSentinels(t, dir, sentinels, newVersion)
 		quitFromSuccess(session)
+
+		// The installer's own account of the update (#377).
+		ev := installerEvidence(t, transcript)
+		for _, problem := range successProblems(ev, oldDigest, newDigest) {
+			t.Error(problem)
+		}
+		if rolledBackBackup != "" && ev.BackupPath == rolledBackBackup {
+			t.Errorf("the update's backup %s is the one the rolled-back attempt kept; each update takes its own", ev.BackupPath)
+		}
+		if problem := backupFileProblem(ev.BackupPath); problem != "" {
+			t.Error(problem)
+		}
+		assertNoLeftovers(t, dir)
+		assertRunningImage(t, liveProjectName(dir), newDigest, oldDigest)
 	})
 
 	t.Run("Remove", func(t *testing.T) {
@@ -590,10 +696,21 @@ func checkUpdateSentinels(t *testing.T, dir string, want updateSentinels, wantVe
 // ready. project is the compose project the deployment runs under.
 func checkUpdatedApp(t *testing.T, dir, project, wantVersion string) {
 	t.Helper()
+	checkRunningApp(t, dir, project, wantVersion, "the update")
+}
+
+// checkRunningApp is checkUpdatedApp for any point of the leg: after is what
+// just happened ("the update", "the rollback"), wantVersion the release that
+// should be running then.
+func checkRunningApp(t *testing.T, dir, project, wantVersion, after string) (ok bool) {
+	t.Helper()
+	ok = true
 	if got, err := composeExecIn(dir, project, "", "orbit-app", "printenv", "ORBIT_VERSION"); err != nil {
-		t.Errorf("read the version the app reports after the update: %v", err)
+		t.Errorf("read the version the app reports after %s: %v", after, err)
+		ok = false
 	} else if got != wantVersion {
-		t.Errorf("after the update the app reports version %q, want the release updated to, %s", got, wantVersion)
+		t.Errorf("after %s the app reports version %q, want %s", after, got, wantVersion)
+		ok = false
 	}
 	// The app has just been restarted onto the new image, so give readiness
 	// a short while to settle rather than judge its first answer.
@@ -620,6 +737,8 @@ func checkUpdatedApp(t *testing.T, dir, project, wantVersion string) {
 		time.Sleep(2 * time.Second)
 	}
 	if status != "ready" {
-		t.Errorf("after the update /api/health reports %q, want ready (last error: %v)", status, lastErr)
+		t.Errorf("after %s /api/health reports %q, want ready (last error: %v)", after, status, lastErr)
+		ok = false
 	}
+	return ok
 }

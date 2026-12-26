@@ -437,7 +437,7 @@ func TestGroupB_L3_UpdateReadsNothingAndHoldsNoSlot(t *testing.T) {
 	s := newSink()
 	m.send = s.Send
 	m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: 80, Height: 26})
-	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit
+	cmd := m.Init() // the plan run, which this engine stops (#375)
 	m, _ = gbStDrive(t, m, cmd, s, seam, false)
 	if m.run.state != runFailed {
 		t.Fatalf("the update did not stop (state %v):\n%s", m.run.state, screen(m))

@@ -37,6 +37,11 @@ package ui
 // _both_unknown) and the dead ends for an Orbit newer than, or already,
 // the current release (update_newer, update_current), at 50 and 80;
 // update_confirm (the pending form) did not move.
+// #376 added the backup notch, one of thirteen, after identity: every
+// console_bar_* moved (the bar, and the indexes the phases now hold) and
+// console_bar_*_phase12 was added. #375 made Update's confirmation the
+// plan run's plan, so update_confirm* and update_newer_* went;
+// update_current_* did not move.
 // Any other difference is a regression to look at, never a file to
 // re-record.
 
@@ -55,7 +60,6 @@ import (
 
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
 	"github.com/tomlawesome/orbit-launcher/internal/engine"
-	"github.com/tomlawesome/orbit-launcher/internal/release"
 )
 
 const (
@@ -182,21 +186,11 @@ func c9Screens(t *testing.T) map[string]string {
 	op.other.folder = ""
 	out["install_other_project_by_name"] = op.View().Content
 
-	// remove and update confirm: the identity line in plain ink.
+	// remove confirm: the identity line in plain ink.
 	rc := c9Size(t, NewRemoveModel(deployment), 80)
 	rc.installedAt = installedAt
 	out["remove_confirm"] = rc.View().Content
-	up := c9Size(t, NewUpdateModel(deployment, deployment.TargetDir, "v1"), 80)
-	up.installedAt = installedAt
-	up.state = updateStateConfirm
-	out["update_confirm"] = up.View().Content
-	// #340: the same confirmation for a deployment whose scanner is off.
-	offDeployment := *deployment
-	offDeployment.ScanMode = deploy.ScanModeDisabled
-	upOff := c9Size(t, NewUpdateModel(&offDeployment, offDeployment.TargetDir, "v1"), 80)
-	upOff.installedAt = installedAt
-	upOff.state = updateStateConfirm
-	out["update_confirm_scanner_off"] = upOff.View().Content
+	// Update's confirmation is the plan since #375; its old goldens went.
 
 	// the prompt session: label and input row in plain ink, a typed
 	// answer, a secret, and the not-yet-sized (width 0) form.
@@ -380,26 +374,15 @@ func c9OtherScreensAt(t *testing.T, out map[string]string, w int) {
 	uu.detectErr = &fs.PathError{Op: "open", Path: c9LongDir + "/" + deploy.EnvFile, Err: syscall.EACCES}
 	out["update_unreadable_"+tag] = uu.View().Content
 
-	// update confirm: its final forms once the release lookup answers,
-	// and the two dead ends, newer than and already the current release
-	// (#336), at 80 and 50.
+	// update: the already-current dead end, once the plan run names the
+	// installed release as the target (#336, #375), at 80 and 50.
 	if w != 120 {
-		answered := func(name, installed string, target release.Target, err error) {
-			d := *deployment
-			d.Version = installed
-			m := c9Size(t, NewUpdateModel(&d, d.TargetDir, "v1"), w)
-			m.installedAt = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-			m, _ = updateAs(t, m, targetMsg{target: target, err: err})
-			out[name+"_"+tag] = m.View().Content
-		}
-		current := release.Target{Version: "v0.3.6", Pin: true}
-		unreadable := errors.New("manifest unreachable")
-		answered("update_confirm_newer", "v0.3.5", current, nil)
-		answered("update_confirm_installed_unknown", "", current, nil)
-		answered("update_confirm_target_unknown", "v0.3.5", release.Target{}, unreadable)
-		answered("update_confirm_both_unknown", "", release.Target{}, unreadable)
-		answered("update_newer", "v0.3.7", current, nil)
-		answered("update_current", "v0.3.6", current, nil)
+		d := *deployment
+		d.Version = "v0.3.6"
+		m := c9Size(t, NewUpdateModel(&d, d.TargetDir, "v1"), w)
+		m.run.plan = engine.UpdatePlan{Folder: d.TargetDir, From: "v0.3.6", To: "v0.3.6"}
+		m = m.showPlan()
+		out["update_current_"+tag] = m.View().Content
 	}
 
 	// remove: the working screen between confirm and done.
@@ -448,7 +431,7 @@ func c9OtherScreensAt(t *testing.T, out map[string]string, w int) {
 	out["enginerun_stopped_notready_"+tag] = install(hostDone, appRepair, exit1("Orbit installer: The web service did not become ready in time."))
 	out["enginerun_stopped_died_"+tag] = install(hostDone, composeRunning, exit1("Killed"))
 	out["enginerun_stopped_saidnothing_"+tag] = install(engine.RawLineMsg{Text: "Pulling ghcr.io/tomlawesome/orbit:latest"}, exit1("Orbit installer: something went wrong."))
-	out["enginerun_stopped_update_retry_"+tag] = update(hostDone, rollbackRunning, rollbackDone, imageRetry, exit1("Orbit installer: Could not pull the image."))
+	out["enginerun_stopped_update_retry_"+tag] = update(hostDone, imageRetry, exit1("Orbit installer: Could not pull the image."))
 	out["enginerun_stopped_update_repair_"+tag] = update(hostDone, appRepair, exit1("Orbit installer: The web service did not become ready in time."))
 	out["enginerun_stopped_update_abort_"+tag] = update(hostAborted, exit1("Orbit installer: Update requires a recognized existing Orbit deployment."))
 	out["enginerun_stopped_update_nothing_"+tag] = update(exit1("Orbit installer: something went wrong."))

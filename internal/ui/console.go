@@ -31,6 +31,9 @@ var consolePhases = []struct{ token, word string }{
 	{"bootstrap", "Preparing"},
 	{"host", "Checking host"},
 	{"identity", "Resolving image identity"},
+	// An update's backup is taken after the pull and digest check,
+	// before the engine stages anything (#376).
+	{"backup", "Backing up"},
 	{"assets", "Fetching deployment assets"},
 	{"configuration", "Configuration"},
 	{"oidc", "Verifying sign-in provider"},
@@ -84,6 +87,17 @@ type ConsoleModel struct {
 	entries  []consoleEntry
 	phaseIdx int  // furthest known phase reached; -1 before any event
 	rollback bool // a rollback-phase event was seen
+	// backing is an update's backup under way: a backup event starting
+	// or running, not yet followed by its completed or failed event or
+	// by an event of another known phase (#376). The stage word reads
+	// from it, not from the bar's index: the apply run's engine may have
+	// reported later phases during its own plan.
+	backing bool
+	// measuring is the latest backup event being the installer's
+	// measurement of the room (reason=backup-space), in any state: the
+	// stage reads "Checking room for the backup" until another reason or
+	// phase arrives.
+	measuring bool
 
 	// unknownStage carries the literal token of an unknown phase — the
 	// contract's renderable-but-unstyled rule applies to the stage word
@@ -120,6 +134,18 @@ const maxConsoleEntries = 200
 // observeEvent records a parsed engine event.
 func (c ConsoleModel) observeEvent(e engine.Event) ConsoleModel {
 	c.entries = appendEntry(c.entries, consoleEntry{isEvent: true, event: e})
+	c.measuring = false
+	switch {
+	case backupSpaceUnderway(e):
+		// A late measuring event does not end a backup already under way.
+		c.measuring = !c.backing
+	case e.Phase == engine.PhaseBackup && e.Reason == engine.ReasonBackupSpace:
+		c.measuring, c.backing = true, false
+	case e.Phase == engine.PhaseBackup:
+		c.backing = e.State == engine.StateStarting || e.State == engine.StateRunning
+	case phaseIndex(e.Phase) >= 0:
+		c.backing = false
+	}
 	if e.Phase == engine.PhaseRollback {
 		c.rollback = true
 		return c
@@ -183,12 +209,21 @@ func (c ConsoleModel) elapsed() time.Duration {
 	return c.now().Sub(c.startedAt)
 }
 
+// checkingRoomWord is the stage while the installer measures the backup's
+// room (reason=backup-space): nothing is being backed up yet.
+const checkingRoomWord = "Checking room for the backup"
+
 // stageWord is the text under the bar. Before any event it is honest
 // about what's happening (the engine buffers early events until its UI
 // helper loads, and a legacy engine emits none at all).
 func (c ConsoleModel) stageWord() string {
-	if c.rollback {
+	switch {
+	case c.rollback:
 		return "Rolling back"
+	case c.measuring:
+		return checkingRoomWord
+	case c.backing:
+		return "Backing up"
 	}
 	return c.progressWord()
 }
@@ -196,6 +231,9 @@ func (c ConsoleModel) stageWord() string {
 // progressWord is the furthest stage the run reached, a rollback aside:
 // the step that failed, as the stopped screen names it (#257, owner 2a).
 func (c ConsoleModel) progressWord() string {
+	if c.measuring {
+		return checkingRoomWord
+	}
 	if c.unknownStage != "" {
 		return c.unknownStage
 	}
@@ -223,6 +261,15 @@ func componentName(component string) string {
 		return name
 	}
 	return visibleText(component)
+}
+
+// backupWords are the backup component's state words, by reason: the
+// three states read as #376 names them. A failure keeps the failed
+// grammar with its reason, and any other reason keeps stateWords.
+var backupWords = map[string]string{
+	engine.ReasonBackupSpace:    "checking room",
+	engine.ReasonBackupPoint:    "taking",
+	engine.ReasonBackupVerified: "verified",
 }
 
 // entryLine renders one console entry to fit interior width w.
@@ -260,6 +307,10 @@ func (c ConsoleModel) entryLine(e consoleEntry, latest bool) string {
 	}
 	if ev.State == engine.StateSkipped && ev.Action == engine.ActionSkip {
 		word = "off by choice"
+	}
+	if w, ok := backupWords[ev.Reason]; ok && ev.Component == engine.ComponentBackup && known &&
+		ev.State != engine.StateFailed && ev.State != engine.StateBlocked {
+		word = w
 	}
 	line := glyph + " " + style.MutedText.Render(componentName(ev.Component)) + " "
 	if known {

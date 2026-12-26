@@ -21,13 +21,13 @@
 
 <br />
 
-<img src="docs/images/launcher-menu.png" alt="The launcher's opening screen: a starfield, the Orbit mark, and the menu: Install, Update, Configure, Repair, Remove and Exit" width="92%" />
+<img src="docs/images/launcher-menu.png" alt="The launcher's opening screen: a starfield, the Orbit mark, and the menu: Install, Update, Configure, Repair, Maintenance, Remove and Exit" width="92%" />
 
 <br /><br />
 
 <img src="docs/images/launcher-notice.png" alt="Before an install: a note from Orbit's author, a reading timer, and a phrase to type before it goes ahead" width="45%" />
 &nbsp;
-<img src="docs/images/launcher-update.png" alt="Updating an existing install: the launcher names the deployment and says what will and will not change before it starts" width="45%" />
+<img src="docs/images/launcher-update.png" alt="Updating an existing install: the folder, the installed and new versions, where the backup goes, and a yes or no before anything changes" width="45%" />
 
 </div>
 
@@ -94,18 +94,30 @@ profile names are those of Orbit's plain installer, not the launcher's.
 
 After that, export a recovery bundle, as Installing Orbit explains.
 
-## Update and Repair
+## Update, Repair and Maintenance
 
 Run the install line again from the Orbit folder and choose:
 
-- **Update** pulls the latest Orbit and updates this deployment, keeping its
-  configuration. The launcher takes no backup, and Orbit's note says an upgrade may not
-  keep your data, so back up first (see the link at the end). One-step update with a backup, a health check
-  and rollback is planned (issue #317 in the launcher's GitLab project, update in one step).
+- **Update** checks first and changes nothing until you agree. It shows the
+  folder, the version you have, the version you would get, and where the
+  backup goes and how much room it needs. If you say yes, Orbit stops for a
+  few minutes while a backup is taken and checked, then starts on the new
+  version. If the new version is not healthy within five minutes, the update
+  puts the old version back, with your settings and data as they were. If an
+  update is interrupted, choose Update again: the launcher says what carrying
+  on would do before it starts.
 - **Repair** runs the deployment's own `scripts/repair.sh` to diagnose it
   and shows what a fix would do. It changes nothing until you agree, and
   offers only the actions the plan proposes. It cannot yet start services
   that failed to start: issue #256 in the launcher's GitLab project.
+- **Maintenance** closes Orbit to everyone but administrators, or reopens
+  it, by running the deployment's own `scripts/start-maintenance.sh` and
+  `scripts/end-maintenance.sh`. Closing asks for a notice for the
+  maintenance page and, if you like, when Orbit will be back (a length like
+  `45m` or `2h`, or a clock time like `22:30` in the server's time zone), then
+  confirms before it starts. Reopening works even when you can't sign in. It
+  needs an Orbit release that ships those scripts; an older one points you
+  to Update.
 
 ## What Remove deletes
 
@@ -143,7 +155,7 @@ in.
 ## Upgrades and backups
 
 [Upgrades and backups](https://github.com/tomlawesome/orbit/blob/main/docs/upgrades-and-backups.md)
-explains how to back up Orbit before an update and how to restore.
+explains the backup an update takes, how to make your own and how to restore.
 
 ## Options
 

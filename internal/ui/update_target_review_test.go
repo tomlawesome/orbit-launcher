@@ -7,52 +7,13 @@ package ui
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
-	"github.com/tomlawesome/orbit-launcher/internal/release"
 )
-
-// Enter on Update Orbit while the lookup is pending holds an Enter. The
-// running check then turns the screen into the gone-folder refusal;
-// carrying on re-enters confirm and looks up again. A known answer to
-// that lookup must not start the run: only a new Enter does.
-func TestUpdateConfirm_HeldEnterDoesNotSurviveRefusalAndCarryOn(t *testing.T) {
-	called := false
-	m := pendingTargetModel(t, &called)
-	u, _ := m.Update(key(tea.KeyEnter))
-	if !u.(UpdateModel).awaiting {
-		t.Fatal("setup: Enter while pending did not hold")
-	}
-	u, _ = u.Update(runningResultMsg{dir: "/opt/orbit", mismatch: goneMismatch(false)})
-	if got := u.(UpdateModel); got.state != updateStateOtherFolder {
-		t.Fatalf("setup: state = %v, want the refusal", got.state)
-	}
-	u, _ = u.Update(key(tea.KeyEnter)) // Carry on from this folder
-	if got := u.(UpdateModel); got.state != updateStateConfirm {
-		t.Fatalf("setup: state = %v, want confirm after carrying on", got.state)
-	}
-	u, _ = u.Update(targetMsg{target: release.Target{Version: "v0.3.6", Pin: true}})
-	got := u.(UpdateModel)
-	if got.state == updateStateRunning {
-		t.Fatalf("the run started on the lookup's answer with no fresh Enter")
-	}
-	if got.state != updateStateConfirm {
-		t.Fatalf("state = %v, want the confirm screen", got.state)
-	}
-	if s := screen(got); strings.Contains(s, "checking which Orbit release") {
-		t.Errorf("working line still showing after carry-on:\n%s", s)
-	}
-	u, _ = got.Update(key(tea.KeyEnter))
-	got = u.(UpdateModel)
-	if got.state != updateStateRunning || got.run.channel != "v0.3.6" {
-		t.Errorf("fresh Enter: state %v channel %q, want running pinned to v0.3.6", got.state, got.run.channel)
-	}
-}
 
 // runPinnedProbe starts an engine run through start() with a script that
 // records what ORBIT_CHANNEL the engine saw ("<unset>" when none), using

@@ -100,7 +100,17 @@ func TestOtherFolderLate_UpdateConfirmBecomesTheRefusal(t *testing.T) {
 // Once the run has started the answer is ignored: the installer's own
 // refusal is the net.
 func TestOtherFolderLate_UpdateRunningIgnoresIt(t *testing.T) {
-	m, _ := updateAs(t, lateUpdateModel(t), key(tea.KeyEnter)) // Update Orbit
+	// The plan run answers, then Yes starts the update (#375).
+	m := lateUpdateModel(t)
+	m.seams = engineRunSeams{
+		prepareEngine: planFirst(fakeEngineStreaming(t, ev("host", "host", "running", "host-tools", "check"))),
+		detect:        fakeDetect("https://mail.example.com"),
+	}
+	s := newSink()
+	m.send = s.Send
+	m = toConfirmation(t, m, s)
+	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Yes
+	m = driveUntil(t, m, cmd, runIn(runStreaming), s)
 	if m.state != updateStateRunning {
 		t.Fatalf("setup: state = %v, want the run started", m.state)
 	}

@@ -57,6 +57,18 @@ here so the two versions match.
 (up to the next heading) as the steps a release record lists, so change them
 only together with the record's template.
 
+If the menu or the Update confirmation changed in this release, the README
+pictures are retaken in the last batch before the audit, not in the release
+record (which may touch only `CHANGELOG.md` and `docs/releases/`): start a
+pipeline on the branch with `README_PICTURE_VERSION=vX.Y.Z`, look at the two
+pictures in the `readme-picture` job's artifacts and commit them (#388). The
+job runs `scripts/readme-screenshot.sh vX.Y.Z` (needs ttyd 1.7.7, Go and
+Playwright's Chromium), which writes `docs/images/launcher-menu.png` (#373)
+showing the version about to be released, and `docs/images/launcher-update.png`
+(#388), the Update confirmation with example values; add `menu` or `update` to
+retake one picture only. The update picture needs `/tmp/orbit` absent and
+removes it again.
+
 Before step 1, on `dev`, the release agent: on a `release/vX.Y.Z` branch
 into `dev` (only `CHANGELOG.md` and `docs/releases/`), renames
 `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` and commits
@@ -120,7 +132,7 @@ Into `preview` (from `dev`):
   one entry under Added, Changed, Deprecated, Removed, Fixed or Security,
   and no Unreleased section holds entries.
 - `contains-target`: `dev` contains `preview` (otherwise merge the open
-  `preview` -> `dev` back-merge first).
+  `preview` -> `dev` back-merge first; see "Back-merges" below).
 - `audit`: every non-merge commit in `preview..dev` is covered by an
   `Audited-through:` line in `.agents/reviews/*.md`, or touches only
   `docs/releases/`, `CHANGELOG.md` and `.agents/reviews/`; and each audit
@@ -153,6 +165,24 @@ Into `main` (from `preview`): `tag-free`, `changelog`, `audit` (over
   **release:minor**, that gives the `CHANGELOG.md` version, and fails when
   neither does (tags moved since the preview promotion, for example by a
   hotfix).
+
+### Back-merges
+
+A back-merge (`preview` -> `dev` after a promotion, `main` -> `preview`
+after a release) only carries merge commits. GitLab merges it as one
+merge request only while the source still contains the target's tip.
+Once the target has moved on (a batch landed on `dev` first), GitLab
+recorded the merge as a commit with one parent and no changes, as a
+rebase that drops merge commits would: the target still did not contain
+the source, and the audit check counted that commit as unaudited (#372,
+!346). !333, merged the same way while `preview` still held `dev`'s tip,
+came out with both parents.
+
+So before opening one, check `git merge-base --is-ancestor
+gitlab/<target> gitlab/<source>`. If it succeeds, open the merge request
+from the source branch itself. If it fails, merge the source into a
+branch made from the target with `git merge --no-ff gitlab/<source>`,
+push that branch, and open the merge request from it (!348).
 
 ### The signed release record
 

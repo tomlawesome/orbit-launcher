@@ -35,8 +35,9 @@ func updateConfirm349(t *testing.T, withNotice bool) string {
 	if m.splash.menu.sel != menuUpdate {
 		t.Fatalf("setup: cannot select Update:\n%s", screen(m))
 	}
+	m = withAmbientSender(t, m) // Update opens with a plan run (#375)
 	m, cmd := updateAs(t, m, key(tea.KeyEnter))
-	m = driveUntil(t, m, cmd, func(m tea.Model) bool { return strings.Contains(screen(m), "update this deployment") })
+	m = driveUntil(t, m, cmd, func(m tea.Model) bool { return strings.Contains(screen(m), "Start the update?") })
 	s := screen(m)
 	if !strings.Contains(s, "Update Orbit") {
 		t.Fatalf("setup: not on Update's confirm screen:\n%s", s)

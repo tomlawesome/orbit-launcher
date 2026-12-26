@@ -31,3 +31,8 @@ paths = [
 description = "a four-part version number the release-tag test refuses on purpose reads as an address"
 targetRules = ["ip-address"]
 paths = ['''^scripts/test/release-tag-check\.bats$''']
+
+[[allowlists]]
+description = "the deleted Go privacy test's invented and malformed address cases, seen in a merge commit's history"
+targetRules = ["ip-address"]
+paths = ['''^test/privacy/no_real_names_test\.go$''']

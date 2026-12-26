@@ -188,3 +188,66 @@ func TestLiveJobTokenStaysWhereItIsNeeded(t *testing.T) {
 		t.Error("the `live` job must refuse a manifest registry other than $CI_REGISTRY before `docker login` (#193)")
 	}
 }
+
+// Orbit v0.3.11's verifier sources scripts/ci/lib-trusted-key.sh and refuses
+// to run when COSIGN_PUBLIC_KEY is set, even empty; it takes the key only from
+// cosign.pub beside it (#390). So `live-prepare` must fetch the library with
+// the other scripts, check it like them, fetch cosign.pub, and never set,
+// export or pass COSIGN_PUBLIC_KEY.
+func TestLivePrepareFetchesTheVerifierLibraryAndNoKeyEnv(t *testing.T) {
+	ci := readRepoFile(t, ".gitlab-ci.yml")
+	prep := liveJob(t, ci, "live-prepare")
+
+	firstVerify, loop, pubFetch := -1, -1, -1
+	var loopScripts []string
+	fetched := map[string]int{}
+	for i, l := range prep {
+		if strings.Contains(l, "COSIGN_PUBLIC_KEY") {
+			t.Errorf("`live-prepare` must not set, export or pass COSIGN_PUBLIC_KEY: the verifier refuses to run when it is set, even empty (#390)\nline: %s", l)
+		}
+		f := strings.Fields(l)
+		switch {
+		case firstVerify < 0 && strings.Contains(l, "verify-release-manifest.sh") && strings.HasPrefix(l, "bash "):
+			firstVerify = i
+		case len(f) >= 4 && f[0] == "fetch_orbit_file":
+			if f[1] == "cosign.pub" && f[3] == ".live/orbit" && pubFetch < 0 {
+				pubFetch = i
+			}
+			if f[3] == ".live/orbit/scripts/ci" {
+				fetched[f[1]] = i
+			}
+		case len(f) >= 4 && f[0] == "for" && f[1] == "script" && f[2] == "in" && loop < 0:
+			loop = i
+			for _, s := range f[3:] {
+				if s == "do" || s == "do;" {
+					break
+				}
+				loopScripts = append(loopScripts, strings.TrimSuffix(s, ";"))
+			}
+		}
+	}
+	if firstVerify < 0 {
+		t.Fatal("no verify-release-manifest.sh run found in `live-prepare`")
+	}
+
+	libFetch, ok := fetched["scripts/ci/lib-trusted-key.sh"]
+	if !ok || libFetch > firstVerify {
+		t.Error("`live-prepare` must `fetch_orbit_file scripts/ci/lib-trusted-key.sh ... .live/orbit/scripts/ci` before the first verifier run: the verifier sources it (#390)")
+	}
+	if pubFetch < 0 || pubFetch > firstVerify {
+		t.Error("`live-prepare` must fetch cosign.pub into .live/orbit before the first verifier run: the verifier now takes the key only from there (#390)")
+	}
+	if loop < 0 {
+		t.Fatal("`live-prepare` has no `for script in ...` loop checking that ai/orbit returned scripts (#390)")
+	}
+	has := false
+	for _, s := range loopScripts {
+		has = has || s == "lib-trusted-key.sh"
+		if _, ok := fetched["scripts/ci/"+s]; !ok {
+			t.Errorf("%s is in the \"did ai/orbit return a script\" loop but has no `fetch_orbit_file scripts/ci/%s ... .live/orbit/scripts/ci` line (#390)", s, s)
+		}
+	}
+	if !has {
+		t.Errorf("lib-trusted-key.sh must be in the \"did ai/orbit return a script\" loop, which checks %v (#390)", loopScripts)
+	}
+}

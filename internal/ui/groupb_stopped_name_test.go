@@ -126,7 +126,7 @@ func TestGroupB_W3_UpdateInAControlNamedFolderStopsWithTheSentence(t *testing.T)
 	m.seams = engineRunSeams{detect: fakeDetect("https://mail.example.com"), listFolder: gbStCountingList(&listed)}
 	m.send = newSink().Send
 	m, _ = updateAs(t, m, tea.WindowSizeMsg{Width: 80, Height: 26})
-	m, cmd := updateAs(t, m, key(tea.KeyEnter)) // Update Orbit is preselected
+	cmd := m.Init() // the plan run, which cannot start here (#375)
 	m = drive(t, m, cmd)
 	s := screen(m)
 

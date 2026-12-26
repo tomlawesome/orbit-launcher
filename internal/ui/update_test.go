@@ -3,15 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/tomlawesome/orbit-launcher/internal/ansi"
 	"github.com/tomlawesome/orbit-launcher/internal/deploy"
 	"github.com/tomlawesome/orbit-launcher/internal/engine"
 )
@@ -67,195 +64,55 @@ func TestUpdateModel_EscOnNotFoundGoesBackToTheMenu(t *testing.T) {
 	}
 }
 
-func TestUpdateModel_CancelFromConfirmNeverStartsTheEngine(t *testing.T) {
-	engineCalled := false
-	seams := engineRunSeams{
-		prepareEngine: func(context.Context, string, string) (*engine.Stream, func() error, error) {
-			engineCalled = true
-			return nil, nil, errors.New("should not be called")
-		},
-	}
-	m, _ := newTestUpdateModel(testDeployment(), seams)
-
-	updated, _ := m.Update(key(tea.KeyDown)) // move to Cancel
-	m = updated.(UpdateModel)
-	updated, cmd := m.Update(key(tea.KeyEnter))
-	if cmd != nil {
-		cmd()
-	}
-
-	if engineCalled {
-		t.Error("the engine must never start when Cancel is chosen")
-	}
-	// Cancel is the same act as Esc: back to the main menu (#210).
-	if o := updated.(UpdateModel).Outcome(); !leftForMenu(o) {
-		t.Errorf("outcome after Cancel = %+v, want back to the menu", o)
-	}
-}
-
-func TestUpdateModel_EscapeAtConfirmGoesBackToTheMenuWithoutStarting(t *testing.T) {
-	engineCalled := false
-	seams := engineRunSeams{
-		prepareEngine: func(context.Context, string, string) (*engine.Stream, func() error, error) {
-			engineCalled = true
-			return nil, nil, errors.New("should not be called")
-		},
-	}
-	m, _ := newTestUpdateModel(testDeployment(), seams)
-
-	updated, cmd := m.Update(key(tea.KeyEsc))
-	if cmd != nil {
-		cmd()
-	}
-
-	if engineCalled {
-		t.Error("the engine must never start on Escape")
-	}
-	// The flow's first screen: Esc is back to the main menu (#210).
-	if o := updated.(UpdateModel).Outcome(); !leftForMenu(o) {
-		t.Errorf("outcome after Escape = %+v, want back to the menu", o)
-	}
-}
-
-func TestUpdateModel_NeverStartsTheEngineAutomatically(t *testing.T) {
-	engineCalled := false
-	seams := engineRunSeams{
-		prepareEngine: func(context.Context, string, string) (*engine.Stream, func() error, error) {
-			engineCalled = true
-			return nil, nil, errors.New("should not be called")
-		},
-	}
-	m, _ := newTestUpdateModel(testDeployment(), seams)
-	_ = m.View() // rendering alone must never trigger a side effect
-	if engineCalled {
-		t.Error("the engine must only start after an explicit confirm, never as a side effect of rendering")
-	}
-}
-
-func TestUpdateModel_ConfirmRunsTheEngineWithUpdateAction(t *testing.T) {
-	var gotAction, gotTargetDir string
-	seams := engineRunSeams{
-		prepareEngine: func(_ context.Context, targetDir, action string) (*engine.Stream, func() error, error) {
-			gotAction, gotTargetDir = action, targetDir
-			ch := make(chan any, 2)
-			ch <- ev("complete", "installer", "completed", "deployment-ready", "complete")
-			ch <- engine.DoneMsg{ExitCode: 0}
-			close(ch)
-			return &engine.Stream{C: ch}, func() error { return nil }, nil
-		},
-		detect: fakeDetect("https://mail.example.com"),
-	}
-	m, s := newTestUpdateModel(testDeployment(), seams)
-
-	updated, cmd := m.Update(key(tea.KeyEnter)) // Update Orbit is selected by default
-	m = updated.(UpdateModel)
-	if m.state != updateStateRunning {
-		t.Fatalf("state = %v, want updateStateRunning", m.state)
-	}
-	m = drive(t, m, cmd, s)
-
-	if gotAction != "update" {
-		t.Errorf("engine action = %q, want update", gotAction)
-	}
-	if gotTargetDir != "/opt/orbit" {
-		t.Errorf("engine targetDir = %q, want /opt/orbit", gotTargetDir)
-	}
-	if o := m.Outcome(); !o.Done || !o.Succeeded {
-		t.Errorf("outcome = %+v, want success", o)
-	}
-}
-
-func TestUpdateModel_ConfigurationRefusalGoesStraightIntoGuidedConfigurationToo(t *testing.T) {
-	// A migration can surface missing fields on update as well; the
-	// same straight-in stretch applies (#251).
-	prepared := false
-	m, s := newTestUpdateModel(testDeployment(), engineRunSeams{
-		prepareEngine: fakeEngine(nil, configRefusalStream()...),
-		prepareConfig: planned(true, false),
-		prepareInstall: func(context.Context, string) (*exec.Cmd, func() error, error) {
-			prepared = true
-			return exec.Command("true"), func() error { return nil }, nil
-		},
-	})
-	updated, cmd := m.Update(key(tea.KeyEnter))
-	// Watched at every step: the removed configuration screen must never
-	// come up on the way, not merely be absent from the last screen.
-	m = driveWatching(t, updated, cmd, removedConfigScreenText, s).(UpdateModel)
-
-	if m.run.state != runConfigSignInMode {
-		t.Fatalf("run state = %v, want the guided session's sign-in-mode screen with no key pressed", m.run.state)
-	}
-	if prepared {
-		t.Fatal("the terminal handoff was prepared although the in-console session is available")
-	}
-	v := screen(m)
-	if !strings.Contains(v, "How will people sign in?") {
-		t.Fatalf("not in guided configuration:\n%s", v)
-	}
-}
-
-func TestUpdateModel_EngineFailureReachesFailedState(t *testing.T) {
-	m, s := newTestUpdateModel(testDeployment(), engineRunSeams{
-		prepareEngine: fakeEngine(nil,
-			ev("database", "database", "failed", "database-auth-migration", "repair"),
-			engine.DoneMsg{Err: errors.New("exit status 1"), ExitCode: 1},
-		),
-	})
-	updated, cmd := m.Update(key(tea.KeyEnter))
-	m = drive(t, updated, cmd, s).(UpdateModel)
-
-	if m.run.state != runFailed {
-		t.Errorf("run state = %v, want runFailed", m.run.state)
-	}
-	if o := m.Outcome(); o.Succeeded {
-		t.Error("a failed engine run must never read as success")
-	}
-}
-
-// The install date is Docker's to give: until the lookup answers, the
-// confirm screen names the deployment and says nothing about its age.
-func TestUpdateModel_ConfirmLeavesTheDateOutUntilDockerSaysIt(t *testing.T) {
-	m, _ := newTestUpdateModel(testDeployment(), engineRunSeams{})
-
-	before := screen(m)
-	if !strings.Contains(before, "mail.example.com") || strings.Contains(before, "installed") {
-		t.Fatalf("before the lookup answers, want the host and no date:\n%s", before)
-	}
-
-	updated, _ := m.Update(installedAtMsg{at: time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC)})
-	after := ansi.Strip(updated.(UpdateModel).View().Content)
-	if !strings.Contains(after, "mail.example.com · installed 2026-06-14") {
-		t.Fatalf("after the lookup answers, want the date beside the host:\n%s", after)
-	}
-}
-
-func TestUpdateModel_InitAsksForTheInstallDate(t *testing.T) {
+// versionedDeployment is testDeployment with its recorded version.
+func versionedDeployment(version string) *deploy.Deployment {
 	d := testDeployment()
-	want := time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC)
-	var seen *deploy.Deployment
-	m := NewUpdateModel(d, "/opt/orbit", "v9.9.9")
-	m.lookupInstalledAt = func(_ context.Context, got *deploy.Deployment) time.Time {
-		seen = got
-		return want
-	}
+	d.Version = version
+	return d
+}
 
-	cmd := m.Init()
-	if cmd == nil {
-		t.Fatal("Init must start the install-date lookup")
-	}
-	msg, ok := cmd().(installedAtMsg)
-	if !ok {
-		t.Fatalf("Init's command did not answer with the install date")
-	}
-	if !msg.at.Equal(want) {
-		t.Errorf("install date = %v, want %v", msg.at, want)
-	}
-	if seen != d {
-		t.Errorf("the lookup was asked about %+v, want this deployment", seen)
-	}
+// refusingSeams flags any engine start and refuses it.
+func refusingSeams(called *bool) engineRunSeams {
+	return engineRunSeams{prepareEngine: func(context.Context, string, string) (*engine.Stream, func() error, error) {
+		*called = true
+		return nil, nil, errors.New("not wanted")
+	}}
+}
 
-	// Nothing installed here: there is no date to look up.
-	if cmd := NewUpdateModel(nil, "/opt/orbit", "v9.9.9").Init(); cmd != nil {
-		t.Error("with no deployment, Init must not start a lookup")
+// testPlanLine is a plan run's plan for a fresh update (#375).
+const testPlanLine = "update plan folder=/opt/orbit from=v0.3.6 from-digest=sha256:ab12 to=v0.3.7 to-digest=sha256:cd34 backup-dir=/opt/orbit/backups needs=1288490188 free=51539607552 rollback-room=yes resume=no"
+
+// planFirst answers the first engine start with testPlanLine and a clean
+// exit, as the plan run Update opens with (#375); every later start is
+// next's.
+func planFirst(next prepareEngineFunc) prepareEngineFunc {
+	return planFirstFor("/opt/orbit", next)
+}
+
+// planFirstFor is planFirst for a plan whose folder is dir.
+func planFirstFor(dir string, next prepareEngineFunc) prepareEngineFunc {
+	line := strings.ReplaceAll(testPlanLine, "/opt/orbit", dir)
+	calls := 0
+	return func(ctx context.Context, dir, action string) (*engine.Stream, func() error, error) {
+		calls++
+		if calls > 1 {
+			return next(ctx, dir, action)
+		}
+		ch := make(chan any, 2)
+		ch <- engine.RawLineMsg{Text: line}
+		ch <- engine.DoneMsg{ExitCode: 0}
+		close(ch)
+		return &engine.Stream{C: ch}, func() error { return nil }, nil
 	}
+}
+
+// toConfirmation runs m's plan run to the confirmation; m's engine seam
+// must answer the plan (planFirst).
+func toConfirmation(t *testing.T, m UpdateModel, s *sink) UpdateModel {
+	t.Helper()
+	m = driveUntil(t, m, m.Init(), planDone375, s)
+	if m.state != updateStatePlanned {
+		t.Fatalf("the plan run did not reach the confirmation (state %v):\n%s", m.state, screen(m))
+	}
+	return m
 }
