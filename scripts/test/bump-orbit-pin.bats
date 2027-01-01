@@ -7,7 +7,7 @@ bats_require_minimum_version 1.5.0
 # stubbed through BUMP_ORBIT_PIN_RESOLVE, and the script runs from a copy in a
 # temporary tree, so it never touches the network or the real pin.
 
-# The file the script writes, exactly: no jq in the fast job's image.
+# The file the script writes, exactly, compared as text.
 pin() {
   printf '{\n  "branch": "%s",\n  "commit": "%s"\n}\n' "$1" "$2"
 }

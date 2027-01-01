@@ -14,7 +14,8 @@ v0.3.13. About 1,000 inserted lines, most of them tests; no product code.
 - 4 Lows wait for after the release (#398).
 - Security: no way in found.
 
-After the audit, one condition was rewritten in the form shellcheck asks for,
-with the same behaviour; that change was read by hand.
+After the audit, two small CI fixes were read by hand: one condition rewritten
+in the form shellcheck asks for, and jq added to the fast job, with both
+scripts made to refuse an empty answer on its older jq.
 
-Audited-through: ce1765db9e5ee7a6359243aa77d6b0cc2f496c67
+Audited-through: 10e1d88c2e35b5a531a46d2eba221d39ec8eb231

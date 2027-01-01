@@ -28,12 +28,13 @@ tmp="$(mktemp)"
 trap 'rm -f -- "$tmp"' EXIT
 
 # api <url>: the response body in $tmp. --fail turns an HTTP error into a
-# failed call; the body must also be a JSON array.
+# failed call; the body must also be one JSON array. -s and the length: jq
+# before 1.7 would call an empty body a pass.
 api() {
   curl --fail --silent --show-error --location --max-redirs 0 \
     --header "PRIVATE-TOKEN: ${ORBIT_READ_TOKEN}" \
     --output "$tmp" "$1" 2> /dev/null \
-    && jq -e 'type == "array"' "$tmp" > /dev/null 2>&1
+    && jq -es 'length == 1 and (.[0] | type == "array")' "$tmp" > /dev/null 2>&1
 }
 
 ref="$(printf '%s' "$branch" | sed 's#/#%2F#g')"
