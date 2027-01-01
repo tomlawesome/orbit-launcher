@@ -31,6 +31,7 @@ const (
 	ReasonBackupFailure    = "backup-failure"
 	ReasonBackupUnverified = "backup-unverified"
 	ReasonRollback         = "rollback"
+	ReasonFailure          = "failure"
 )
 
 // Errors a caller can show for a `--update --plan` run that gave no
@@ -67,6 +68,11 @@ type UpdatePlan struct {
 	MissingConfig      []string // missing-config=<names>: settings the folder lacks; empty list when none
 	MissingConfigKnown bool
 	Backup             string // backup=<path>: on resume=yes, the earlier update's backup
+	// Forward is forward=yes: an update that cannot put the previous
+	// version back was begun in a terminal and did not finish
+	// (ai/orbit#2028). Its figures are empty, so not known, when the
+	// database is down.
+	Forward bool
 }
 
 // RollbackRoomState is the plan's rollback-room value; the zero value
@@ -188,11 +194,21 @@ func ParseUpdatePlan(line string) (p UpdatePlan, ok bool, err error) {
 			return fail(err)
 		}
 	}
-	if got.Needs, got.NeedsKnown, err = knownBytes("needs", f["needs"]); err != nil {
-		return fail(err)
+	got.Forward = f["forward"] == "yes"
+	// unmeasured is a figure a forward line leaves empty; only such a line may.
+	unmeasured := func(key string) bool {
+		v, present := f[key]
+		return got.Forward && present && v == ""
 	}
-	if got.Free, got.FreeKnown, err = knownBytes("free", f["free"]); err != nil {
-		return fail(err)
+	if !unmeasured("needs") {
+		if got.Needs, got.NeedsKnown, err = knownBytes("needs", f["needs"]); err != nil {
+			return fail(err)
+		}
+	}
+	if !unmeasured("free") {
+		if got.Free, got.FreeKnown, err = knownBytes("free", f["free"]); err != nil {
+			return fail(err)
+		}
 	}
 	switch f["rollback-room"] {
 	case "yes":
@@ -207,7 +223,7 @@ func ParseUpdatePlan(line string) (p UpdatePlan, ok bool, err error) {
 	if got.Resume, err = yesNo("resume", f["resume"]); err != nil {
 		return fail(err)
 	}
-	if v, present := f["rollback-needs"]; present {
+	if v, present := f["rollback-needs"]; present && !unmeasured("rollback-needs") {
 		if got.RollbackNeeds, err = byteCount("rollback-needs", v); err != nil {
 			return fail(err)
 		}

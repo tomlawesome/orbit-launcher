@@ -283,6 +283,10 @@ type engineRun struct {
 	// malformed one, a usage error): the stopped screen says the update
 	// can't go ahead, with these words.
 	planErr error
+	// forwardUnfinished is a plan run whose plan says forward=yes (#400):
+	// an update begun in a terminal that cannot put the previous version
+	// back. Only a terminal finishes it, so it is never offered here.
+	forwardUnfinished bool
 	// plan is the plan: the plan run's own once resolved, or the one the
 	// apply run was started from (From, To and BackupDir for its
 	// outcomes, #376).
@@ -999,6 +1003,10 @@ func (r engineRun) resolvePlan(done engine.DoneMsg) (engineRun, tea.Cmd) {
 	plan, err := engine.ResolveUpdatePlan(r.planLines, exit)
 	var failure *engine.UpdateFailure
 	switch {
+	case err == nil && plan.Forward:
+		r.releaseRunFiles()
+		r.forwardUnfinished = true
+		return r.enterStopped()
 	case err == nil && plan.MissingConfigKnown && len(plan.MissingConfig) > 0:
 		// The tree install.sh handed over is the session's, kept until
 		// the collection is over; the answers are held (answers), and the
@@ -1420,6 +1428,9 @@ const (
 	// rollback interrupted (a plan run, or an apply run that meets it): one
 	// command finishes it.
 	stoppedRollbackUnfinished
+	// stoppedForwardUnfinished is a plan run that found an unfinished
+	// update only a terminal can finish (forwardUnfinished).
+	stoppedForwardUnfinished
 )
 
 // stopKind reads how the run stopped.
@@ -1429,6 +1440,8 @@ func (r engineRun) stopKind() stopKind {
 		return stoppedHandoffRefused
 	case r.startFailed:
 		return stoppedCouldNotStart
+	case r.forwardUnfinished:
+		return stoppedForwardUnfinished
 	case r.planErr != nil:
 		return stoppedCannotGoAhead
 	case r.lastFailed != nil:
@@ -1543,6 +1556,7 @@ func (r *engineRun) forgetStop() {
 	r.pendingCommand, r.recoveryCommand, r.copiedCommand = "", "", false
 	r.folderEntries, r.folderRead, r.folderPending, r.folderFailed = nil, nil, false, false
 	r.planLines, r.planErr, r.planReady, r.planHeld = nil, nil, false, false
+	r.forwardUnfinished = false
 	r.noPrompts, r.replanTried, r.replanWait = false, false, false
 	r.backupPath, r.rollback, r.backingUp, r.rollingBack, r.replanWanted = "", nil, false, false, false
 }
@@ -1684,7 +1698,7 @@ func (r engineRun) stoppedRows() []string {
 			break
 		}
 		fallthrough
-	case stoppedBeforeWriting, stoppedUndone, stoppedUndoneButDocker, stoppedDied, stoppedRollbackUnfinished:
+	case stoppedBeforeWriting, stoppedUndone, stoppedUndoneButDocker, stoppedDied, stoppedRollbackUnfinished, stoppedForwardUnfinished:
 		again := installAgain
 		if r.action == deploy.ActionUpdate {
 			again = updateAgain
@@ -1711,6 +1725,10 @@ func (r engineRun) stopSentence(kind stopKind) string {
 		return "The installer stopped without saying what went wrong."
 	case stoppedCouldNotStart:
 		return "The launcher couldn't start the installer."
+	case stoppedForwardUnfinished:
+		// No version: the plan names the release a run would install now,
+		// not the one that update was for.
+		return "An earlier update was started in a terminal and did not finish. Nothing was changed just now."
 	}
 	if r.action == deploy.ActionUpdate {
 		to, from := r.planVersions()
@@ -1811,6 +1829,10 @@ func (r engineRun) nextSteps(kind stopKind) []string {
 		switch {
 		case kind == stoppedRollbackUnfinished:
 			return []string{runThen}
+		case kind == stoppedForwardUnfinished:
+			return []string{"run ./update.sh from the folder in a terminal to finish it; the previous version can't be put back"}
+		case r.planOnly && kind == stoppedBeforeWriting && unmatchedRecord(r.lastFailed):
+			return []string{"if you have done what the lines above say and Update again says the same, run ./update.sh from the folder in a terminal"}
 		case r.planOnly && r.rollback == nil && (kind == stoppedNotReady || kind == stoppedUndoneButDocker):
 			if r.recoveryCommand != "" {
 				return []string{runThen}
@@ -1859,6 +1881,16 @@ func (r engineRun) nextSteps(kind stopKind) []string {
 		return []string{"installing again is safe: the installer checks the folder first"}
 	}
 	return nil
+}
+
+// unmatchedRecord says a plan run's refusal has the fields of Orbit's "does
+// not match its record" one (#400). A plan run never records the reason
+// Repair needs, so Update again alone would be refused for ever. Other
+// refusals share the fields, so the step that follows comes after what the
+// installer's own lines ask for.
+func unmatchedRecord(e *engine.Event) bool {
+	return e != nil && e.Phase == engine.PhaseBackup && e.Component == engine.ComponentBackup &&
+		e.State == engine.StateFailed && e.Reason == engine.ReasonFailure && e.Action == engine.ActionRetry
 }
 
 // rollbackOutcome is how an update's rollback ended, as its stopped
@@ -2040,7 +2072,8 @@ func (r engineRun) viewFailed(width, height int) string {
 	default:
 		// An interrupted rollback found by a plan run has no stage of its
 		// own: the event's phase is the backup's, and nothing was backed up.
-		if r.sawEvent && kind != stoppedRollbackUnfinished {
+		// Nor has a plan run that ended well (stoppedForwardUnfinished).
+		if r.sawEvent && kind != stoppedRollbackUnfinished && kind != stoppedForwardUnfinished {
 			// The step that failed, not "Rolling back" (#257, owner 2a).
 			writeWrappedIn(&b, style.MutedText, "stage: "+r.console.progressWord(), limit, textArea(width))
 		}
