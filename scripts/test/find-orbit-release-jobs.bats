@@ -211,6 +211,16 @@ assert_one_stderr_line() {
   assert_one_stderr_line
 }
 
+@test "an empty job list body is unreadable, not a reason to fall to an older pipeline" {
+  pipelines 20:success 10:success
+  : > "$work/jobs-20.json"
+  jobs 10 "101:record_image:success" "102:sign_evidence:success"
+  find_jobs preview
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  assert_one_stderr_line
+}
+
 @test "job IDs that are not digits are refused" {
   pipelines 20:success
   printf '[{"id":"12x; touch pwned","name":"record_image","status":"success"},{"id":202,"name":"sign_evidence","status":"success"}]' > "$work/jobs-20.json"

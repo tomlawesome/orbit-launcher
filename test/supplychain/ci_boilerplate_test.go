@@ -2227,6 +2227,20 @@ var changedBy389 = []struct {
 	},
 }
 
+// changedBy392: fast installs jq, which the two scripts that look up Orbit's
+// release need when their bats tests run them.
+var changedBy392 = []struct {
+	jobs     []string
+	key      string
+	old, new string
+}{
+	{
+		jobs: []string{"fast"},
+		old:  `apt-get install -y -qq --no-install-recommends shellcheck`,
+		new:  `apt-get install -y -qq --no-install-recommends shellcheck jq`,
+	},
+}
+
 // What #368 changes on purpose: each release button checks CHANGELOG.md for
 // the version it computed (the shared .changelog_check functions, defined
 // first in the script), after computing it and before the tag check, and
@@ -2361,6 +2375,7 @@ func applyChangedOnPurpose(t *testing.T, job string, keys map[string]string) {
 	all = append(all, changedBy368...)
 	all = append(all, changedBy369...)
 	all = append(all, changedBy389...)
+	all = append(all, changedBy392...)
 	for _, r := range all {
 		applies := false
 		for _, j := range r.jobs {
@@ -2588,7 +2603,7 @@ func TestAptPrologueIsOneAnchor(t *testing.T) {
 
 	// Each of the four still installs its own packages after the prologue.
 	for job, pkg := range map[string]string{
-		"classify": "git", "fast": "shellcheck", "gitleaks": "ca-certificates curl git", "live": "ca-certificates curl git docker.io docker-compose-v2 python3 jq openssl",
+		"classify": "git", "fast": "shellcheck jq", "gitleaks": "ca-certificates curl git", "live": "ca-certificates curl git docker.io docker-compose-v2 python3 jq openssl",
 	} {
 		e, err := doc.effectiveJob(job)
 		if err != nil {

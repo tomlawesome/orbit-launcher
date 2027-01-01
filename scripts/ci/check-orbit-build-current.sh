@@ -32,11 +32,12 @@ tmp="$(mktemp)"
 trap 'rm -f -- "$tmp"' EXIT
 
 ref="$(printf '%s' "$wanted" | jq -sRr @uri)"
+# -s and the length: jq before 1.7 would call an empty answer a pass.
 if ! curl --fail --silent --location --max-redirs 0 \
   --header "PRIVATE-TOKEN: ${ORBIT_READ_TOKEN}" \
   --output "$tmp" \
   "${CI_API_V4_URL}/projects/${project}/repository/compare?from=${build}&to=${ref}" \
-  || ! jq -e '(.diffs | type == "array") and .compare_timeout != true' "$tmp" > /dev/null 2>&1; then
+  || ! jq -es 'length == 1 and (.[0].diffs | type == "array") and .[0].compare_timeout != true' "$tmp" > /dev/null 2>&1; then
   echo "check-orbit-build-current.sh: the comparison of ${build} with ${wanted} could not be read (a 401 or 403 means ORBIT_READ_TOKEN)" >&2
   exit 1
 fi

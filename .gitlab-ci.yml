@@ -548,7 +548,7 @@ fast:
     # before any of them (#301, #303; see .drop_job_credentials).
     - *drop_job_credentials
     - *apt_prologue
-    - apt-get install -y -qq --no-install-recommends shellcheck
+    - apt-get install -y -qq --no-install-recommends shellcheck jq
   script:
     # coverage.out is written before anything can stop the job, because the
     # artifact is declared `when: always` and an empty upload logs an error.
